@@ -1,0 +1,21 @@
+{
+  "default_device": "local",
+  "devices": {
+    "local": {
+      "mounts": {
+        "wsl": {
+          "path": "\\\\wsl.localhost\\Ubuntu",
+          "label": "Ubuntu"
+        },
+        "remote": {
+          "path": "\\\\other-host\\Files",
+          "device": "other-host",
+          "label": "Remote files"
+        }
+      },
+      "aliases": {
+        "W:": "remote"
+      }
+    }
+  }
+}

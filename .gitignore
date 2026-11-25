@@ -1,0 +1,13 @@
+sandbox/
+__pycache__/
+*.log
+.env
+.efm-tmp-*/
+tmp*/
+.env.*
+!.env.example
+mounts.local.json
+*.pem
+*.key
+*.pfx
+*.p12
