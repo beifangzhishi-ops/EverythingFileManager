@@ -35,7 +35,7 @@ async function scenario(responses) {
   });
   vm.runInContext(script, context);
   await flush();
-  vm.runInContext("path='C/Downloads'", context);
+  await vm.runInContext("browse('C/Downloads')", context);
   const file = {name: 'photo.jpg'};
   element('file').files = [file];
   const pending = element('file').onchange();
