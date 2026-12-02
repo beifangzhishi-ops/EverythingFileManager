@@ -85,13 +85,12 @@ def sort_options(key, order):
     return key, order
 
 def sort_entries(entries, key, order):
-    # Stable tie-breaking; directory listings keep folders first.
+    # Stable tie-breaking, with files and directories sorted together.
     entries.sort(key=lambda x: (x["name"].casefold(), x["path"].casefold()))
     if key == "modified":
         entries.sort(key=lambda x: x.get("modified") or 0, reverse=order == "desc")
     else:
         entries.sort(key=lambda x: x.get(key, "").casefold(), reverse=order == "desc")
-    entries.sort(key=lambda x: not x["directory"])
     return entries
 
 class FavoriteStore:
@@ -228,7 +227,7 @@ def search(root, query, es, mounts=None, device="local", sort="name", order="asc
                     results.append(item(root, resolve(root, rel)))
                 except (OSError, ValueError, KeyError, Problem):
                     continue
-            return results
+            return sort_entries(results, sort, order)
     finally:
         SEARCH_SLOT.release()
 

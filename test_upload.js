@@ -20,7 +20,8 @@ async function scenario(responses) {
   }
   const context = vm.createContext({
     document: {getElementById: element, addEventListener() {}},
-    window: {addEventListener() {}}, localStorage: {getItem() {}, removeItem() {}},
+    window: {addEventListener() {}, scrollTo() {}}, localStorage: {getItem() {}, removeItem() {}},
+    navigator: {clipboard: {writeText: async value => { context.copied = value; }}},
     setInterval() {}, setTimeout(fn, ms) { timers.set(++nextTimer, {fn, ms}); return nextTimer; },
     clearTimeout(id) { timers.delete(id); },
     fetch: async (url, opts) => {
@@ -39,7 +40,7 @@ async function scenario(responses) {
   element('file').files = [file];
   const pending = element('file').onchange();
   await flush();
-  return {element, requests, timers, pending, file};
+  return {element, requests, timers, pending, file, context};
 }
 
 (async () => {
@@ -50,6 +51,10 @@ async function scenario(responses) {
   assert.equal(timer.ms, 2500);
   timer.fn();
   assert.equal(success.element('toast').textContent, '');
+  await vm.runInContext("copyPath({absolute_path:'C:/Downloads/photo.jpg'})", success.context);
+  assert.equal(success.context.copied, 'C:/Downloads/photo.jpg');
+  assert.equal(success.element('toast').textContent, '已复制路径');
+  assert.equal([...success.timers.values()].at(-1).ms, 2500);
 
   const conflict = [409, {error: 'Already exists; no overwrite'}];
   const retry = await scenario([conflict, conflict, [201, {}]]);

@@ -83,14 +83,17 @@ class TestAPI(unittest.TestCase):
             p = self.root / name
             p.write_text(name)
             os.utime(p, (stamp, stamp))
+        folder = self.root / "m-folder"
+        folder.mkdir()
+        os.utime(folder, (1700000150, 1700000150))
         def names(key, order):
             return [x["name"] for x in json.loads(self.get("/api/list?sort="+key+"&order="+order))["items"]]
-        self.assertEqual(names("name", "asc"), ["a.pdf", "b.txt", "z.txt"])
-        self.assertEqual(names("name", "desc"), ["z.txt", "b.txt", "a.pdf"])
-        self.assertEqual(names("modified", "desc"), ["a.pdf", "b.txt", "z.txt"])
-        self.assertEqual(names("modified", "asc"), ["z.txt", "b.txt", "a.pdf"])
-        self.assertEqual(names("type", "asc"), ["a.pdf", "b.txt", "z.txt"])
-        self.assertEqual(names("type", "desc"), ["b.txt", "z.txt", "a.pdf"])
+        self.assertEqual(names("name", "asc"), ["a.pdf", "b.txt", "m-folder", "z.txt"])
+        self.assertEqual(names("name", "desc"), ["z.txt", "m-folder", "b.txt", "a.pdf"])
+        self.assertEqual(names("modified", "desc"), ["a.pdf", "m-folder", "b.txt", "z.txt"])
+        self.assertEqual(names("modified", "asc"), ["z.txt", "b.txt", "m-folder", "a.pdf"])
+        self.assertEqual(names("type", "asc"), ["m-folder", "a.pdf", "b.txt", "z.txt"])
+        self.assertEqual(names("type", "desc"), ["b.txt", "z.txt", "a.pdf", "m-folder"])
         self.denied(400, lambda: self.get("/api/list?sort=invalid"))
 
 if __name__ == "__main__":
