@@ -11,7 +11,8 @@ class TestAPI(unittest.TestCase):
     def setUp(self):
         self.tmp = project_temp()
         self.root = self.tmp.__enter__() / "root"
-        self.srv = make_server(0, self.root, es="")
+        self.favorite_file = self.root.parent / "favorites.local.json"
+        self.srv = make_server(0, self.root, es="", favorite_file=self.favorite_file)
         self.base = "http://127.0.0.1:%d" % self.srv.server_port
         self.thread = threading.Thread(target=self.srv.serve_forever, daemon=True)
         self.thread.start()
@@ -56,6 +57,25 @@ class TestAPI(unittest.TestCase):
         self.denied(400, lambda: self.get("/api/search?q=-exit"))
         self.denied(503, lambda: self.get("/api/search?q=hello"))
         self.assertEqual(json.loads(self.get("/api/list"))["items"],[])
+
+    def test_favorites(self):
+        from server import FavoriteStore
+        (self.root / "a.txt").write_text("a")
+        (self.root / "folder").mkdir()
+        def paths():
+            return {x["path"] for x in json.loads(self.get("/api/favorites"))["items"]}
+        self.assertEqual(paths(), set())
+        self.assertEqual(self.post("/api/favorites", {"path":"a.txt","saved":True}), 200)
+        self.assertEqual(self.post("/api/favorites", {"path":"folder","saved":True}), 200)
+        self.assertEqual(self.post("/api/favorites", {"path":"a.txt","saved":True}), 200)
+        self.assertEqual(paths(), {"a.txt","folder"})
+        self.assertEqual({x["path"] for x in FavoriteStore(self.favorite_file).list()}, paths())
+        self.denied(403, lambda: self.post("/api/favorites", {"path":"a.txt","saved":False},False))
+        self.denied(400, lambda: self.post("/api/favorites", {"path":"../a.txt","saved":True}))
+        self.denied(404, lambda: self.post("/api/favorites", {"path":"missing.txt","saved":True}))
+        (self.root / "a.txt").unlink()
+        self.assertEqual(self.post("/api/favorites", {"path":"a.txt","saved":False}), 200)
+        self.assertEqual(paths(), {"folder"})
 
     def test_sort(self):
         import os

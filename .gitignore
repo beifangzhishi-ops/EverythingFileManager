@@ -7,6 +7,8 @@ tmp*/
 .env.*
 !.env.example
 mounts.local.json
+favorites*.local.json
+favorites*.local.json.*.tmp
 *.pem
 *.key
 *.pfx

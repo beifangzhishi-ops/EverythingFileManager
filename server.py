@@ -94,6 +94,37 @@ def sort_entries(entries, key, order):
     entries.sort(key=lambda x: not x["directory"])
     return entries
 
+class FavoriteStore:
+    """Shared persistent collection; serialize independent add/remove operations."""
+    def __init__(self, path):
+        self.path = path
+        self.lock = threading.Lock()
+
+    def _read(self):
+        try:
+            return json.loads(self.path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return {}
+
+    def list(self):
+        with self.lock:
+            return list(self._read().values())
+
+    def set(self, path, entry):
+        with self.lock:
+            items = self._read()
+            if entry is None:
+                items.pop(path, None)
+            else:
+                items[path] = entry
+            tmp = self.path.with_name(self.path.name + "." + uuid.uuid4().hex + ".tmp")
+            try:
+                tmp.write_text(json.dumps(items, ensure_ascii=False), encoding="utf-8")
+                os.replace(tmp, self.path)
+            finally:
+                tmp.unlink(missing_ok=True)
+            return list(items.values())
+
 def mount_table(device):
     roots = {}
     mask = ctypes.windll.kernel32.GetLogicalDrives()
@@ -268,6 +299,8 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if url.path == "/api/health":
                 return self.reply({"device": self.server.device, "mode": "filesystem" if mounts else "local-test", "es": bool(self.server.es)})
+            if url.path == "/api/favorites":
+                return self.reply({"items": self.server.favorites.list()})
             if url.path == "/api/list":
                 rel = arg("path")
                 sort, order = sort_options(arg("sort", "name"), arg("order", "asc"))
@@ -302,6 +335,22 @@ class Handler(BaseHTTPRequestHandler):
                     shutil.copyfileobj(f, self.wfile, 1024 * 1024)
                 return
         else:
+            if url.path == "/api/favorites":
+                try:
+                    payload = json.loads(self.rfile.read(self.length(65536)))
+                    rel, saved = payload["path"], payload["saved"]
+                    if not isinstance(rel, str) or not rel or len(rel) > 4096 or type(saved) is not bool:
+                        raise ValueError()
+                except (ValueError, TypeError, KeyError):
+                    raise Problem(400, "Invalid favorite request")
+                entry = None
+                if saved:
+                    r, p, key = locate(rel)
+                    entry = describe(r, p, key)
+                    if mounts is not None and rel == key:
+                        entry["name"] = mounts[key][2]
+                    entry["path"] = rel
+                return self.reply({"items": self.server.favorites.set(rel, entry)})
             if url.path in ("/api/mkdir", "/api/create"):
                 try:
                     payload = json.loads(self.rfile.read(self.length(65536)))
@@ -368,7 +417,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         self.run_route(True)
 
-def make_server(port=8765, root=None, es=None, full=False, device=None, public_origin=None):
+def make_server(port=8765, root=None, es=None, full=False, device=None, public_origin=None, favorite_file=None):
     device = device or CONFIG.get("default_device", "local")
     if not full:
         root = root or BASE / "sandbox"
@@ -379,6 +428,7 @@ def make_server(port=8765, root=None, es=None, full=False, device=None, public_o
     server.mounts = mount_table(device) if full else None
     server.device = device
     server.public_origin = public_origin
+    server.favorites = FavoriteStore(favorite_file or BASE / ("favorites.local.json" if full else "favorites.sandbox.local.json"))
     server.es = es if es is not None else shutil.which("es.exe")
     return server
 
