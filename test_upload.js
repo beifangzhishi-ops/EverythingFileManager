@@ -22,7 +22,7 @@ async function scenario(responses, files = [{name: 'photo.jpg'}]) {
   }
   const context = vm.createContext({
     document: {getElementById: element, addEventListener() {}},
-    window: {addEventListener() {}, scrollTo() {}}, localStorage: {getItem() {}, removeItem() {}},
+    window: {history: {state: null, replaceState(s) {this.state=s}, pushState(s) {this.state=s}}, addEventListener() {}, scrollTo() {}}, localStorage: {getItem() {}, removeItem() {}},
     navigator: {clipboard: {writeText: async value => { context.copied = value; }}},
     setInterval() {}, setTimeout(fn, ms) { timers.set(++nextTimer, {fn, ms}); return nextTimer; },
     clearTimeout(id) { timers.delete(id); },

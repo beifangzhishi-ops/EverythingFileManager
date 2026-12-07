@@ -18,7 +18,15 @@ function boot(session = new Map(), local = new Map(), options = {}) {
   function storage(map) {
     return {getItem: key => map.get(key) ?? null, setItem: (key, value) => map.set(key, value), removeItem: key => map.delete(key)};
   }
-  const window = {scrollY: 0, history: {scrollRestoration: 'auto'},
+  const trail = options.trail || {entries: [null], index: 0};
+  const history = {scrollRestoration: 'auto',
+    get state() {return trail.entries[trail.index]},
+    replaceState(s) {trail.entries[trail.index] = structuredClone(s)},
+    pushState(s) {trail.entries.splice(++trail.index, Infinity, structuredClone(s))},
+    back() {if (trail.index>0) {trail.index--;events.popstate({state:this.state})}},
+    forward() {if (trail.index<trail.entries.length-1) {trail.index++;events.popstate({state:this.state})}}
+  };
+  const window = {scrollY: 0, history,
     addEventListener(name, fn) {events[name] = fn},
     scrollTo(x, y) {this.scrollY = Math.min(y, element('list').children.length * 30)}};
   const context = vm.createContext({
@@ -36,7 +44,7 @@ function boot(session = new Map(), local = new Map(), options = {}) {
   const run = code => vm.runInContext(code, context);
   const view = () => JSON.parse(session.get('efm.view'));
   const scroll = y => {window.scrollTo(0, y);events.scroll()};
-  return {session, local, window, events, requests, element, run, view, scroll};
+  return {session, local, window, events, requests, element, run, view, scroll, trail};
 }
 (async () => {
   const first = boot();
@@ -91,5 +99,51 @@ function boot(session = new Map(), local = new Map(), options = {}) {
   const newTab = boot(new Map(), first.local);
   await flush();
   assert.equal(newTab.view().mode, 'favorites');
-  console.log('View UI: default favorites, refresh directory/search/favorites, pending requests, sort, draft and scroll passed.');
+  const nav = boot();
+  await flush();
+  assert.equal(nav.element('back').disabled,true);
+  assert.equal(nav.element('forward').disabled,true);
+  nav.scroll(300);
+  await nav.run("browse('C/Docs')");
+  nav.scroll(600);
+  nav.element('q').value = 'ext:txt';
+  nav.element('q').input();
+  await nav.run("runSearch('ext:txt')");
+  nav.scroll(900);
+  assert.equal(nav.trail.entries.length,3);
+  nav.element('back').onclick();
+  await flush();
+  assert.equal(nav.view().path,'C/Docs');
+  assert.equal(nav.view().mode,'list');
+  assert.equal(nav.window.scrollY,600);
+  nav.element('back').onclick();
+  await flush();
+  assert.equal(nav.view().mode,'favorites');
+  assert.equal(nav.window.scrollY,300);
+  assert.equal(nav.element('back').disabled,true);
+  nav.window.history.forward();
+  await flush();
+  nav.window.history.forward();
+  await flush();
+  assert.equal(nav.view().query,'ext:txt');
+  assert.equal(nav.window.scrollY,900);
+  assert.equal(nav.element('forward').disabled,true);
+  nav.window.history.back();
+  await flush();
+  const reloaded = boot(nav.session, nav.local, {trail:nav.trail});
+  await flush();
+  assert.equal(reloaded.element('forward').disabled,false);
+  assert.equal(reloaded.window.scrollY,600);
+  reloaded.element('order').onclick();
+  await flush();
+  assert.equal(reloaded.trail.entries.length,3);
+  await reloaded.run("browse('C/Docs')");
+  assert.equal(reloaded.trail.entries.length,3);
+  await reloaded.run("browse('C/Other')");
+  assert.equal(reloaded.trail.entries.length,3);
+  assert.equal(reloaded.element('forward').disabled,true);
+  reloaded.window.history.back();
+  await flush();
+  assert.equal(reloaded.view().path,'C/Docs');
+  console.log('View UI: default favorites, refresh, back/forward, branch truncation, sort, draft and scroll passed.');
 })().catch(error => {console.error(error);process.exitCode = 1});
