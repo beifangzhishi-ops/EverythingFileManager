@@ -2,11 +2,13 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 
-const script = fs.readFileSync('index.html', 'utf8').split('<script>')[1].split('</script>')[0];
+const html = fs.readFileSync('index.html', 'utf8');
+assert.match(html, /<input id="file" type="file" multiple>/);
+const script = html.split('<script>')[1].split('</script>')[0];
 const flush = () => new Promise(resolve => setImmediate(resolve));
 
-async function scenario(responses) {
-  const elements = new Map(), requests = [], timers = new Map();
+async function scenario(responses, files = [{name: 'photo.jpg'}]) {
+  const elements = new Map(), requests = [], timers = new Map(), lists = [];
   let nextTimer = 0;
   function element(id) {
     if (!elements.has(id)) elements.set(id, {
@@ -26,6 +28,7 @@ async function scenario(responses) {
     clearTimeout(id) { timers.delete(id); },
     fetch: async (url, opts) => {
       let status = 200, body = {items: []};
+      if (url.startsWith('/api/list?')) lists.push(url);
       if (url.startsWith('/api/upload?')) {
         requests.push({url, body: opts.body});
         [status, body] = responses.shift();
@@ -36,11 +39,11 @@ async function scenario(responses) {
   vm.runInContext(script, context);
   await flush();
   await vm.runInContext("browse('C/Downloads')", context);
-  const file = {name: 'photo.jpg'};
-  element('file').files = [file];
+  const file = files[0];
+  element('file').files = files;
   const pending = element('file').onchange();
   await flush();
-  return {element, requests, timers, pending, file, context};
+  return {element, requests, timers, pending, file, context, lists};
 }
 
 (async () => {
@@ -81,5 +84,38 @@ async function scenario(responses) {
   assert.equal(failure.element('toast').textContent, '上传失败：没有目标目录的写入权限');
   assert.equal(failure.element('toast').className, 'error');
   assert.equal(failure.element('rename').open, undefined);
-  console.log('Upload UI: success, automatic dismissal, rename retry, repeated conflict, cancellation, and failure passed.');
+
+  const files = ['a.txt', 'b.txt', 'c.txt', 'd.txt', 'e.txt'].map(name => ({name}));
+  const batch = await scenario([[201, {}], conflict, conflict, [201, {}], conflict, [403, {error: 'Permission denied'}], [201, {}]], files);
+  assert.equal(batch.element('rename').open, true);
+  assert.equal(batch.element('rename-cancel').textContent, '跳过此文件');
+  assert.equal(batch.element('upload').textContent, '上传中 2/5');
+  assert.equal(batch.element('upload').disabled, true);
+  assert.equal(batch.lists.length, 1);
+  batch.element('rename').finish('retry');
+  await flush();
+  assert.equal(batch.element('rename-name').value, 'b (2).txt');
+  batch.element('rename').finish('retry');
+  await flush();
+  assert.equal(batch.element('rename-name').value, 'c (1).txt');
+  batch.element('rename').finish('cancel');
+  await batch.pending;
+  assert.deepEqual(batch.requests.map(x => new URL(x.url, 'http://localhost').searchParams.get('name')), ['a.txt', 'b.txt', 'b (1).txt', 'b (2).txt', 'c.txt', 'd.txt', 'e.txt']);
+  assert.deepEqual(batch.requests.map(x => x.body), [files[0], files[1], files[1], files[1], files[2], files[3], files[4]]);
+  assert.ok(batch.requests.every(x => new URL(x.url, 'http://localhost').searchParams.get('parent') === 'C/Downloads'));
+  assert.equal(batch.lists.length, 2);
+  assert.equal(batch.element('toast').textContent, '上传完成：成功 3，失败 1，跳过 1');
+  assert.match(batch.element('status').textContent, /d\.txt：没有目标目录的写入权限/);
+  assert.match(batch.element('status').textContent, /c\.txt：已跳过/);
+  assert.equal(batch.element('upload').disabled, false);
+  assert.equal(batch.element('file').value, '');
+
+  const navigated = await scenario([conflict, [201, {}]], files.slice(0, 2));
+  await vm.runInContext("browse('C/Other')", navigated.context);
+  navigated.element('rename').finish('cancel');
+  await navigated.pending;
+  assert.equal(navigated.lists.length, 2);
+  assert.ok(navigated.requests.every(x => new URL(x.url, 'http://localhost').searchParams.get('parent') === 'C/Downloads'));
+  assert.equal(vm.runInContext('path', navigated.context), 'C/Other');
+  console.log('Upload UI: single and batch success, automatic dismissal, rename retry, skip, failure continuation, destination stability and refresh passed.');
 })().catch(error => { console.error(error); process.exitCode = 1; });
