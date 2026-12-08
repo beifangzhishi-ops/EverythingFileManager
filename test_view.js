@@ -48,6 +48,12 @@ function boot(session = new Map(), local = new Map(), options = {}) {
   return {session, local, window, events, requests, element, run, view, scroll, trail};
 }
 (async () => {
+  const oldLocal = new Map([['efm.favorites', JSON.stringify([{name:'old',path:'C/old'}])]]);
+  const serverOnly = boot(new Map(), oldLocal);
+  await flush();
+  assert.equal(serverOnly.requests.filter(url=>url==='/api/favorites').length,1);
+  assert.equal(serverOnly.run("isFavorite({path:'C/old'})"),false);
+  assert.equal(serverOnly.element('list').children.length,100);
   const first = boot();
   await flush();
   let prompted = false;
