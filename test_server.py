@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError
+from urllib.parse import urljoin
 from server import BASE, make_server, check_name, Problem, search, project_temp
 
 class TestAPI(unittest.TestCase):
@@ -65,15 +66,19 @@ class TestAPI(unittest.TestCase):
         import struct
         with urlopen(self.base + "/") as response:
             self.assertIn("manifest-src 'self'", response.headers["Content-Security-Policy"])
-            self.assertIn(b'href="/manifest.webmanifest"', response.read())
+            self.assertIn(b'href="./manifest.webmanifest"', response.read())
         with urlopen(self.base + "/manifest.webmanifest") as response:
             self.assertTrue(response.headers["Content-Type"].startswith("application/manifest+json"))
             manifest = json.load(response)
         self.assertEqual(manifest["display"], "standalone")
-        self.assertEqual(manifest["start_url"], "/")
-        self.assertEqual(manifest["scope"], "/")
+        for prefix in ("/", "/efm/"):
+            manifest_url = self.base + prefix + "manifest.webmanifest"
+            self.assertEqual(urljoin(manifest_url, manifest["start_url"]), self.base + prefix)
+            self.assertEqual(urljoin(manifest_url, manifest["scope"]), self.base + prefix)
+            self.assertEqual(urljoin(manifest_url, manifest["share_target"]["action"]), self.base + prefix + "share-target")
+            for icon in manifest["icons"]:
+                self.assertTrue(urljoin(manifest_url, icon["src"]).startswith(self.base + prefix))
         self.assertEqual(manifest["share_target"]["method"], "POST")
-        self.assertEqual(manifest["share_target"]["action"], "/share-target")
         self.assertEqual(manifest["share_target"]["params"]["files"][0]["name"], "files")
         for path in ("/sw.js", "/share-store.js"):
             with urlopen(self.base + path) as response:
@@ -82,7 +87,7 @@ class TestAPI(unittest.TestCase):
         self.assertIsNone(json.loads(self.get("/api/health"))["desktop"])
         self.assertEqual({i["sizes"] for i in manifest["icons"]}, {"192x192", "512x512"})
         for path, size in [(i["src"], int(i["sizes"].split("x")[0])) for i in manifest["icons"]] + [("/icon-180.png", 180)]:
-            with urlopen(self.base + path) as response:
+            with urlopen(urljoin(self.base + "/", path)) as response:
                 self.assertEqual(response.headers["Content-Type"], "image/png")
                 data = response.read()
             self.assertEqual(data[:8], b"\x89PNG\r\n\x1a\n")

@@ -36,7 +36,7 @@ python server.py
 ```powershell
 Copy-Item mounts.example.json mounts.local.json
 # 按实际 WSL 发行版、SMB 共享及映射盘编辑 mounts.local.json
-python server.py --full --device local --port 8765 --public-origin https://your-host.your-tailnet.ts.net:4191 --log server.log
+python server.py --full --device local --port 8765 --public-origin https://your-host.your-tailnet.ts.net --log server.log
 ```
 
 --full 自动枚举本地非网络盘符，并读取 mounts.local.json 中指定设备的 mounts 和 aliases。aliases 将旧 Everything 索引中的映射盘符对应到 UNC 挂载；共享凭据由 Windows 管理，不写入项目。无需挂载网络盘符，也无需在 WSL 内安装 Tailscale。没有本地配置文件时只枚举本地磁盘。
@@ -48,13 +48,13 @@ python server.py --full --device local --port 8765 --public-origin https://your-
 在 Windows 主机安装并登录 Tailscale，启用 MagicDNS 和 HTTPS。使用管理员终端执行：
 
 ```powershell
-tailscale serve --bg --https=4191 http://127.0.0.1:8765
+tailscale serve --bg --https=443 --set-path=/efm/ http://127.0.0.1:8765
 tailscale serve status
 ```
 
-打开 Serve 输出的 HTTPS URL，确保与 --public-origin 完全一致（不带末尾斜杠）。4191 为示例外部端口，8765 为本机后端端口，可按需要调整。不要启用 Funnel；不要覆盖其他应用的 Serve 映射。
+打开 Serve 输出的 HTTPS 地址 `/efm/`，`--public-origin` 填写其协议和主机（不含路径和末尾斜杠）。PWA、分享入口、静态资源和 API 均限定在应用路径内。443 为内网 HTTPS 端口，8765 为本机后端端口。不要启用 Funnel；不要覆盖其他应用的 Serve 映射。
 
-仅撤销本项目入口：`tailscale serve --https=4191 off`。可用 Windows 任务计划程序以当前普通用户身份在登录时启动上述 Python 命令，并将工作目录设为本项目。
+仅撤销本项目入口：`tailscale serve --https=443 --set-path=/efm/ off`。可用 Windows 任务计划程序以当前普通用户身份在登录时启动上述 Python 命令，并将工作目录设为本项目。
 
 ## 代理与内网分流
 
@@ -63,7 +63,7 @@ tailscale serve status
 - Windows：使用独立 Tailscale 客户端；FlClash 的规则在 MATCH 前加一条 `DOMAIN-SUFFIX,your-tailnet.ts.net,DIRECT`，DNS Nameserver Policy 中合并 `"+.your-tailnet.ts.net": "100.100.100.100"`。仅 DIRECT 可能仍发生 TLS 超时。用自己的实际 Tailnet 后缀替换示例。
 - Android：如果 FlClash/Mihomo 支持内置 Tailscale 出站，按参考文档添加出站，并在 MATCH 前添加 `IP-CIDR,100.x.y.z/32,Tailscale,no-resolve`（替换为服务主机的 Tailscale IP）。使用独立手机 Tailscale 时则按客户端实际路由配置。
 - 保留订阅原有 fake-ip-filter 及 DNS 规则，不要用简化配置覆盖整个订阅。Windows 不照搬手机版 type: tailscale 脚本。
-- 同一主机域名的 HTTPS 4190 和 4191 可共用已有域名分流规则，无需为端口另加规则。本项目不自动修改系统代理、FlClash 或其他应用的网络配置。
+- 同一主机域名的 HTTPS 路径与其他端口可共用已有域名分流规则。本项目不自动修改系统代理、FlClash 或其他应用的网络配置。
 
 ## 权限与限制
 

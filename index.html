@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Everything File Manager</title>
-<link rel="manifest" href="/manifest.webmanifest"><link rel="icon" href="/icon-192.png"><link rel="apple-touch-icon" href="/icon-180.png">
+<link rel="manifest" href="./manifest.webmanifest"><link rel="icon" href="./icon-192.png"><link rel="apple-touch-icon" href="./icon-180.png">
 <meta name="theme-color" content="#285bd6"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="文件管理">
 <style>
 :root{color-scheme:light dark;font-family:system-ui,sans-serif}*{box-sizing:border-box}body{margin:0;background:#f5f7fa;color:#182234}main{max-width:860px;margin:auto;padding:20px}h1{font-size:23px;margin:0 0 4px}small{color:#667085}form,.tools,.row,.sorting{display:flex;gap:8px;align-items:center;flex-wrap:wrap}form{margin:22px 0 12px}input,button,select{font:inherit;padding:10px 13px;border-radius:9px;border:1px solid #cbd5e1;background:white;color:inherit}input[type=search]{flex:1;min-width:160px}button{cursor:pointer}button.primary{background:#285bd6;color:white;border-color:#285bd6}button:disabled{opacity:.5}.tools,.sorting{margin:10px 0}.sorting label{font-size:13px;color:#64748b}.sorting select,.sorting button{padding:8px 12px;font-size:14px}.row{background:white;border-bottom:1px solid #e7eaf0;padding:12px;flex-wrap:nowrap}.row:first-child{border-radius:12px 12px 0 0}.row:last-child{border-radius:0 0 12px 12px}.info{flex:1;min-width:0;overflow-wrap:anywhere}.name{font-weight:600}.meta{font-size:12px;color:#64748b;margin-top:3px}.actions{display:flex;gap:5px;flex-wrap:wrap;justify-content:flex-end}.actions button{font-size:12px;padding:7px}.path{overflow-wrap:anywhere;margin:12px 0;font-size:14px}#status{min-height:24px;color:#52637a;font-size:14px}#file{display:none}dialog{max-width:95%;border-radius:12px;padding:20px;border:1px solid #cbd5e1}dialog input,textarea{width:100%;font:inherit;margin:8px 0;padding:10px}dialog menu{display:flex;gap:10px;justify-content:flex-end;padding:0}@media(prefers-color-scheme:dark){body{background:#111827;color:#e5e7eb}button,input,select,.row{background:#202b3d;border-color:#39465b}.meta,small,#status,.sorting label{color:#a6b3c7}}
@@ -26,11 +26,13 @@ button{touch-action:manipulation;-webkit-tap-highlight-color:transparent;transit
 <dialog id="rename" aria-labelledby="rename-title"><form method="dialog"><h2 id="rename-title">上传失败：文件重名</h2><p id="rename-reason"></p><label for="rename-name">新文件名</label><input id="rename-name" required><menu><button id="rename-cancel" type="submit" value="cancel" formnovalidate>取消上传</button><button type="submit" value="retry" class="primary">重命名并上传</button></menu></form></dialog>
 <dialog id="share-dialog"><strong>分享文件</strong><p id="share-name"></p><progress id="share-progress"></progress><p id="share-status" role="status"></p><menu><button id="share-close">关闭</button><button id="share-send" class="primary" disabled>打开系统分享</button></menu></dialog>
 <div id="toast" role="status" aria-live="polite" aria-atomic="true"></div>
-</main><script src="/share-store.js"></script><script>
+</main><script src="./share-store.js"></script><script>
 const $=id=>document.getElementById(id);let path='',mode='list',kind='',seq=0,full=false,query='',order='asc',busy=false;
 const status=s=>$('status').textContent=s;
 let toastTimer,uploading=false,uploadProgress='',creating=false,desktop=null,lastDirectory=readLastDirectory(),directoryReady=false;
 const shareSupported=typeof navigator!=='undefined'&&typeof navigator.share==='function'&&typeof navigator.canShare==='function';
+const appBase=typeof location!=='undefined'?(location.pathname||'/').replace(/\/?$/,'/'):'/';
+const appUrl=url=>appBase+url.replace(/^\//,'');
 const shareParam=typeof location!=='undefined'?new URLSearchParams(location.search||'').get('share'):null;
 let sharedId=shareParam,sharedFiles=[],sharingFile=null,shareAbort=null;
 function readLastDirectory(){try{return localStorage.getItem('efm.lastDirectory')||null}catch(e){return null}}
@@ -97,7 +99,7 @@ if(window.history&&'scrollRestoration' in window.history)window.history.scrollRe
 window.addEventListener('scroll',recordScroll,{passive:true});
 window.addEventListener('pagehide',()=>{recordScroll();saveView()});
 $('q').addEventListener('input',saveView);
-async function api(url,opts={}){const r=await fetch(url,opts);let x;try{x=await r.json()}catch(e){if(r.ok)throw Error('服务器响应无法解析')}if(!r.ok){const error=Error(x?.error||'HTTP '+r.status);error.status=r.status;throw error}return x}
+async function api(url,opts={}){const r=await fetch(appUrl(url),opts);let x;try{x=await r.json()}catch(e){if(r.ok)throw Error('服务器响应无法解析')}if(!r.ok){const error=Error(x?.error||'HTTP '+r.status);error.status=r.status;throw error}return x}
 const favoriteKey=x=>x.path;
 let favorites=[],visibleItems=[],favoriteQueue=Promise.resolve(),syncPending=false,favoritesReady=false;
 function isFavorite(x){return favorites.some(f=>favoriteKey(f)===favoriteKey(x))}
@@ -110,7 +112,7 @@ function toggleFavorite(x,b){if(b)b.disabled=true;toast('正在更新收藏…',
 function showFavorites(scroll=0,waitForSync=!favoritesReady,record=true){startNavigation('favorites','',record);++seq;mode='favorites';busy=false;beginView(scroll);controls();renderFavorites();if(!waitForSync)finishView()}
 function renderFavorites(){const key=$('sort').value,dir=order==='asc'?1:-1;const cmp=(a,b)=>String(a||'').localeCompare(String(b||''),'zh-CN',{numeric:true,sensitivity:'base'});const items=[...favorites].sort((a,b)=>dir*(key==='modified'?(a.modified||0)-(b.modified||0):cmp(a[key],b[key]))||cmp(a.name,b.name)||cmp(a.path,b.path));render(items);status(items.length?items.length+' 项收藏':'暂无收藏，点击文件或文件夹旁的 ☆ 添加')}
 async function copyPath(x){const value=x.absolute_path||x.path;try{if(!navigator.clipboard?.writeText)throw Error('Clipboard unavailable');await navigator.clipboard.writeText(value);feedback('已复制路径');return}catch(e){}const field=document.createElement('textarea');field.value=value;field.readOnly=true;field.style.cssText='position:fixed;left:0;top:0;opacity:0';document.body.append(field);let copied=false;try{field.focus();field.select();field.setSelectionRange(0,value.length);copied=document.execCommand('copy')}catch(e){}finally{field.remove()}if(copied)feedback('已复制路径');else{feedback('自动复制失败，请手动复制路径',true);window.prompt('复制完整路径：',value)}}
-function download(x){toast('已请求下载：'+x.name,false,true);status('已请求下载：'+x.name);location.href='/api/download?path='+encodeURIComponent(x.path)}
+function download(x){toast('已请求下载：'+x.name,false,true);status('已请求下载：'+x.name);location.href=appUrl('/api/download?path='+encodeURIComponent(x.path))}
 function render(items){visibleItems=items;$('list').replaceChildren();for(const x of items){const row=document.createElement('div');row.className='row';const info=document.createElement('div');info.className='info';const n=document.createElement('div');n.className='name';n.textContent=x.name;n.title=x.name;const m=document.createElement('div');m.className='meta absolute';m.textContent=x.absolute_path||x.path;m.title=m.textContent;const d=document.createElement('div');d.className='meta date';d.textContent=x.modified!=null?fmtDate(x.modified):'';d.hidden=x.modified==null;info.append(n,m,d);const a=document.createElement('div');a.className='actions';if(x.directory){a.append(button('打开',()=>browse(x.path)));if(!full||x.path.includes('/')){const pack=button('打包',()=>openArchive(x));pack.title='打包下载 ZIP';a.append(pack)}}else {a.append(button('下载',()=>download(x)));if(shareSupported)a.append(button('分享',()=>prepareShare(x.name,'/api/download?path='+encodeURIComponent(x.path),x.size)))}a.append(button('所在目录',()=>browse(parent(x.path))));const copy=button('复制',()=>copyPath(x));copy.title='复制完整路径';copy.setAttribute('aria-label','复制 '+x.name+' 的完整路径');const saved=isFavorite(x),star=button(saved?'★':'☆',()=>toggleFavorite(x,star));star.className='star';star.title=saved?'取消收藏':'收藏';star.setAttribute('aria-label',star.title+' '+x.name);star.setAttribute('aria-pressed',String(saved));a.append(copy,star);row.append(info,a);$('list').append(row)}}
 function controls(){navControls();$('desktop').hidden=!desktop;$('desktop').disabled=!desktop||busy;sharedControls();$('path').textContent=mode==='favorites'?'我的收藏':mode==='search'?'搜索结果：'+query:'当前目录：/'+path;$('favorites').setAttribute('aria-pressed',String(mode==='favorites'));for(const id of ['mkdir','create','upload','up']){const b=$(id);b.hidden=mode!=='list'||((id==='up'||full)&&!path);b.disabled=b.hidden||busy||(id==='upload'&&uploading)}$('upload').textContent=uploading?'上传中'+(uploadProgress?' '+uploadProgress:'…'):'上传';$('sort').disabled=busy;$('order').disabled=busy;const search=$('search').querySelector('button');search.disabled=busy;search.textContent=busy&&mode==='search'?'搜索中…':'搜索';$('list').setAttribute('aria-busy',String(busy))}
 async function browse(p='',scroll=0,record=true){startNavigation('list',p,record);const id=++seq;mode='list';path=p;directoryReady=false;busy=true;beginView(scroll);render([]);controls();status('读取目录…');try{const x=await api('/api/list?path='+encodeURIComponent(p)+sortParams());if(id!==seq)return false;directoryReady=true;rememberDirectory(p);render(x.items);status(x.items.length+' 项'+(x.limited?'（已限制显示）':''));return true}catch(e){if(id===seq){render([]);feedback('读取目录失败：'+errorReason(e),true);if([400,403,404].includes(e.status))forgetDirectory(p)}return false}finally{if(id===seq){busy=false;controls();finishView()}}}
@@ -131,7 +133,7 @@ let archiveTarget=null,archiveStarting=false,archivePolling=false,autoArchive=''
 try{autoArchive=sessionStorage.getItem('efm.archive.auto')||''}catch(e){}
 function setAutoArchive(id){autoArchive=id;try{if(id)sessionStorage.setItem('efm.archive.auto',id);else sessionStorage.removeItem('efm.archive.auto')}catch(e){}}
 function archivePost(action,payload){return api('/api/archive/'+action,{method:'POST',headers:{'Content-Type':'application/json','X-EFM-Request':'1'},body:JSON.stringify(payload)})}
-function archiveDownload(j){location.href='/api/archive/download?id='+encodeURIComponent(j.id)}
+function archiveDownload(j){location.href=appUrl('/api/archive/download?id='+encodeURIComponent(j.id))}
 function openArchive(x){archiveTarget=x;$('archive-share').hidden=!shareSupported;$('archive-name').textContent=x.absolute_path||x.path;$('archive-git').checked=false;$('archive-dialog').showModal()}
 $('archive-close').onclick=()=>$('archive-dialog').close();
 $('archive-dialog').addEventListener('cancel',e=>{if(archiveStarting)e.preventDefault()});
@@ -208,7 +210,7 @@ function sharedControls(){
 $('shared-last').onclick=()=>lastDirectory&&browse(lastDirectory);
 async function clearShared(){
   if(sharedId&&sharedId!=='error')await removeShared(sharedId);
-  sharedId=null;sharedFiles=[];history.replaceState(history.state,'','/');sharedControls();
+  sharedId=null;sharedFiles=[];history.replaceState(history.state,'',appBase);sharedControls();
 }
 $('shared-discard').onclick=async()=>{if(uploading)return;try{await clearShared();toast('已取消接收')}catch(e){feedback('清理分享失败，请重试',true)}};
 $('shared-upload').onclick=async()=>{
@@ -225,7 +227,7 @@ async function prepareShare(name,url,size){
   $('share-name').textContent=name;$('share-status').textContent='正在准备文件…';$('share-progress').hidden=false;$('share-send').disabled=true;
   if(!$('share-dialog').open)$('share-dialog').showModal();
   try{
-    const r=await fetch(url,{signal:controller.signal});if(!r.ok)throw Error('HTTP '+r.status);
+    const r=await fetch(appUrl(url),{signal:controller.signal});if(!r.ok)throw Error('HTTP '+r.status);
     const blob=await r.blob();if(controller.signal.aborted)return;
     const file=new File([blob],name,{type:blob.type||'application/octet-stream'});
     if(!navigator.canShare({files:[file]}))throw Error('浏览器不支持分享此文件类型或大小，请下载后发送');
@@ -240,10 +242,10 @@ async function sendShare(){
 }
 function closeShare(){if(shareAbort)shareAbort.abort();shareAbort=null;sharingFile=null;$('share-send').disabled=true;if($('share-dialog').open)$('share-dialog').close()}
 $('share-send').onclick=sendShare;$('share-close').onclick=closeShare;$('share-dialog').addEventListener('cancel',closeShare);
-if(typeof navigator!=='undefined'&&navigator.serviceWorker)navigator.serviceWorker.register('/sw.js').catch(()=>feedback('系统接收分享注册失败',true));
+if(typeof navigator!=='undefined'&&navigator.serviceWorker)navigator.serviceWorker.register(appUrl('/sw.js'),{scope:appBase}).catch(()=>feedback('系统接收分享注册失败',true));
 async function startView(){
   if(sharedId){
-    if(sharedId==='error'){feedback('接收文件失败，请重新分享',true);history.replaceState(history.state,'','/');sharedId=null}
+    if(sharedId==='error'){feedback('接收文件失败，请重新分享',true);history.replaceState(history.state,'',appBase);sharedId=null}
     else{try{sharedFiles=await loadShared(sharedId)||[];if(!sharedFiles.length)await clearShared()}catch(e){feedback('读取分享文件失败，请重新分享',true)}}
   }
   if(!shareParam&&savedView)await restoreView(savedView,true);

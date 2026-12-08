@@ -30,12 +30,13 @@ function boot(session = new Map(), local = new Map(), options = {}) {
     addEventListener(name, fn) {events[name] = fn},
     scrollTo(x, y) {this.scrollY = Math.min(y, element('list').children.length * 30)}};
   const context = vm.createContext({
-    window, URLSearchParams, AbortController, File, Blob, navigator:options.navigator, location: {href:'',search:options.search||''}, document: {getElementById: element, createElement: node, addEventListener() {}},
+    window, URLSearchParams, AbortController, File, Blob, navigator:options.navigator, location: {href:'',pathname:options.prefix||'/',search:options.search||''}, document: {getElementById: element, createElement: node, addEventListener() {}},
     loadShared:async id=>options.shared?.get(id),saveShared:async(id,files)=>options.shared?.set(id,files),removeShared:async id=>options.shared?.delete(id),
     sessionStorage: storage(session), localStorage: storage(local),
     setInterval() {}, setTimeout() {}, clearTimeout() {},
     fetch: async (url, opts) => {
       requests.push(url);
+      if (options.prefix) {assert.ok(url.startsWith(options.prefix));url='/'+url.slice(options.prefix.length)}
       if (url.startsWith('/api/upload?') && options.uploads) {options.uploads.push({url,body:opts.body});return {ok:true,json:async()=>({})}}
       if (url.startsWith('/api/download?') && options.download) return {ok:true,blob:async()=>options.download};
       if (url.startsWith('/api/archive') && options.archives) return {ok:true,json:async()=>options.archives(url,opts)};
@@ -52,6 +53,16 @@ function boot(session = new Map(), local = new Map(), options = {}) {
   return {session, local, window, events, requests, element, run, view, scroll, trail};
 }
 (async () => {
+  let registered;
+  const prefix='/efm/', mounted=boot(new Map(),new Map(),{prefix,navigator:{serviceWorker:{register:async(url,opts)=>{registered=[url,opts.scope]}}}});
+  await flush();
+  assert.deepEqual(registered,['/efm/sw.js','/efm/']);
+  await mounted.run("browse('C/Docs')");
+  assert.ok(mounted.requests.includes('/efm/api/list?path=C%2FDocs&sort=name&order=asc'));
+  mounted.run("download({name:'a.txt',path:'C/Docs/a.txt'})");
+  assert.equal(mounted.run('location.href'),'/efm/api/download?path=C%2FDocs%2Fa.txt');
+  mounted.run("archiveDownload({id:'123'})");
+  assert.equal(mounted.run('location.href'),'/efm/api/archive/download?id=123');
   const oldLocal = new Map([['efm.favorites', JSON.stringify([{name:'old',path:'C/old'}])]]);
   const serverOnly = boot(new Map(), oldLocal);
   await flush();
