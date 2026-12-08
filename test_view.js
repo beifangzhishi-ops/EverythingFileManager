@@ -9,7 +9,7 @@ function boot(session = new Map(), local = new Map(), options = {}) {
   function node() {
     return {value: '', children: [], setAttribute() {}, append(...children) {this.children.push(...children)},
       replaceChildren() {this.children = []}, querySelector() {return this},
-      addEventListener(name, fn) {this[name] = fn}};
+      addEventListener(name, fn) {this[name] = fn}, showModal() {this.open=true}, close() {this.open=false}};
   }
   function element(id) {
     if (!elements.has(id)) elements.set(id, Object.assign(node(), {value: id === 'sort' ? 'name' : ''}));
@@ -30,11 +30,12 @@ function boot(session = new Map(), local = new Map(), options = {}) {
     addEventListener(name, fn) {events[name] = fn},
     scrollTo(x, y) {this.scrollY = Math.min(y, element('list').children.length * 30)}};
   const context = vm.createContext({
-    window, document: {getElementById: element, createElement: node, addEventListener() {}},
+    window, location: {href:''}, document: {getElementById: element, createElement: node, addEventListener() {}},
     sessionStorage: storage(session), localStorage: storage(local),
     setInterval() {}, setTimeout() {}, clearTimeout() {},
-    fetch: async url => {
+    fetch: async (url, opts) => {
       requests.push(url);
+      if (url.startsWith('/api/archive') && options.archives) return {ok:true,json:async()=>options.archives(url,opts)};
       if (url.startsWith('/api/search?') && options.searchGate) await options.searchGate;
       if (url === '/api/favorites' && options.favoriteGate) await options.favoriteGate;
       return {ok: true, json: async () => url === '/api/health' ? {mode: 'filesystem'} : {items}};
@@ -145,5 +146,32 @@ function boot(session = new Map(), local = new Map(), options = {}) {
   reloaded.window.history.back();
   await flush();
   assert.equal(reloaded.view().path,'C/Docs');
+  let job = {id:'one',name:'Docs.zip',state:'scanning',total:0,done:0,files:0,completed_files:0,size:0};
+  const archiveSession = new Map();
+  const archives = (url,opts) => {
+    if(url==='/api/archive/start'){
+      assert.deepEqual(JSON.parse(opts.body),{path:'C/Docs',git_only:true});
+      return {job};
+    }
+    return {jobs:[job]};
+  };
+  const packing = boot(archiveSession,new Map(),{archives});
+  await flush();
+  packing.run("openArchive({name:'Docs',path:'C/Docs'})");
+  packing.element('archive-git').checked=true;
+  await packing.element('archive-form').onsubmit({preventDefault(){}});
+  assert.equal(archiveSession.get('efm.archive.auto'),'one');
+  job={...job,state:'packing',total:100,done:47,files:2,completed_files:1};
+  await packing.run('pollArchives()');
+  assert.equal(packing.element('archive-jobs').children[0].children[2].value,47);
+  const resumed = boot(archiveSession,new Map(),{archives});
+  await flush();
+  job={...job,state:'ready',done:100,completed_files:2,size:65};
+  await resumed.run('pollArchives()');
+  assert.equal(resumed.run('location.href'),'/api/archive/download?id=one');
+  assert.equal(archiveSession.has('efm.archive.auto'),false);
+  resumed.run("location.href=''");
+  await resumed.run('pollArchives()');
+  assert.equal(resumed.run('location.href'),'');
   console.log('View UI: default favorites, refresh, back/forward, branch truncation, sort, draft and scroll passed.');
 })().catch(error => {console.error(error);process.exitCode = 1});

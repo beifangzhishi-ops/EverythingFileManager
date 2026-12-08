@@ -3,6 +3,7 @@ __pycache__/
 *.log
 .env
 .efm-tmp-*/
+.efm-archives/
 tmp*/
 .env.*
 !.env.example

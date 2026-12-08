@@ -17,6 +17,7 @@ import uuid
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit, quote
+from archive_jobs import ArchiveJobs, ArchiveError
 
 BASE = Path(__file__).resolve().parent
 CONFIG_PATH = BASE / "mounts.local.json"
@@ -300,6 +301,22 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply({"device": self.server.device, "mode": "filesystem" if mounts else "local-test", "es": bool(self.server.es)})
             if url.path == "/api/favorites":
                 return self.reply({"items": self.server.favorites.list()})
+            if url.path == "/api/archives":
+                return self.reply({"jobs": self.server.archives.list()})
+            if url.path == "/api/archive/download":
+                try:
+                    f, name, size = self.server.archives.open_download(arg("id"))
+                except KeyError:
+                    raise Problem(404, "压缩包尚未完成或已过期")
+                with f:
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/zip")
+                    self.send_header("Content-Disposition", "attachment; filename*=UTF-8''" + quote(name, safe=""))
+                    self.send_header("Content-Length", str(size))
+                    self.send_header("Cache-Control", "no-store")
+                    self.end_headers()
+                    shutil.copyfileobj(f, self.wfile, 1024 * 1024)
+                return
             if url.path == "/api/list":
                 rel = arg("path")
                 sort, order = sort_options(arg("sort", "name"), arg("order", "asc"))
@@ -334,6 +351,28 @@ class Handler(BaseHTTPRequestHandler):
                     shutil.copyfileobj(f, self.wfile, 1024 * 1024)
                 return
         else:
+            if url.path in ("/api/archive/start", "/api/archive/cancel"):
+                try:
+                    payload = json.loads(self.rfile.read(self.length(65536)))
+                    if url.path.endswith("/cancel"):
+                        job_id = payload["id"]
+                        if not isinstance(job_id, str):
+                            raise ValueError()
+                        try:
+                            return self.reply({"job": self.server.archives.cancel(job_id)})
+                        except KeyError:
+                            raise Problem(404, "任务不存在或已过期")
+                    rel, git_only = payload["path"], payload.get("git_only", False)
+                    if not isinstance(rel, str) or not rel or type(git_only) is not bool:
+                        raise ValueError()
+                    r, p, key = locate(rel)
+                    if p == r:
+                        raise Problem(400, "请选择普通文件夹，而不是磁盘根目录")
+                    return self.reply({"job": self.server.archives.start(p, git_only)}, 202)
+                except (ValueError, TypeError, KeyError):
+                    raise Problem(400, "打包请求无效")
+                except ArchiveError as exc:
+                    raise Problem(400, str(exc))
             if url.path == "/api/favorites":
                 try:
                     payload = json.loads(self.rfile.read(self.length(65536)))
@@ -416,7 +455,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         self.run_route(True)
 
-def make_server(port=8765, root=None, es=None, full=False, device=None, public_origin=None, favorite_file=None):
+def make_server(port=8765, root=None, es=None, full=False, device=None, public_origin=None, favorite_file=None, archive_cache=None):
     device = device or CONFIG.get("default_device", "local")
     if not full:
         root = root or BASE / "sandbox"
@@ -428,6 +467,7 @@ def make_server(port=8765, root=None, es=None, full=False, device=None, public_o
     server.device = device
     server.public_origin = public_origin
     server.favorites = FavoriteStore(favorite_file or BASE / ("favorites.local.json" if full else "favorites.sandbox.local.json"))
+    server.archives = ArchiveJobs(archive_cache or BASE / ".efm-archives")
     server.es = es if es is not None else shutil.which("es.exe")
     return server
 

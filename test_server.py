@@ -1,6 +1,9 @@
 import json
 import tempfile
 import threading
+import time
+import io
+import zipfile
 import unittest
 from pathlib import Path
 from urllib.request import Request, urlopen
@@ -12,7 +15,7 @@ class TestAPI(unittest.TestCase):
         self.tmp = project_temp()
         self.root = self.tmp.__enter__() / "root"
         self.favorite_file = self.root.parent / "favorites.local.json"
-        self.srv = make_server(0, self.root, es="", favorite_file=self.favorite_file)
+        self.srv = make_server(0, self.root, es="", favorite_file=self.favorite_file, archive_cache=self.root.parent / "archive-cache")
         self.base = "http://127.0.0.1:%d" % self.srv.server_port
         self.thread = threading.Thread(target=self.srv.serve_forever, daemon=True)
         self.thread.start()
@@ -57,6 +60,78 @@ class TestAPI(unittest.TestCase):
         self.denied(400, lambda: self.get("/api/search?q=-exit"))
         self.denied(503, lambda: self.get("/api/search?q=hello"))
         self.assertEqual(json.loads(self.get("/api/list"))["items"],[])
+
+    def wait_archive(self):
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            j = json.loads(self.get("/api/archives"))["jobs"][0]
+            if j["state"] not in ("scanning", "packing"):
+                return j
+            time.sleep(.02)
+        self.fail("archive timeout")
+
+    def test_archive(self):
+        p = self.root / "项目"
+        p.mkdir()
+        (p / "空目录").mkdir()
+        (p / "说明.txt").write_bytes(b"hello" * 10000)
+        (p / ".hidden").write_bytes(b"hidden")
+        self.denied(403, lambda: self.post("/api/archive/start", {"path":"项目"}, False))
+        self.denied(400, lambda: self.post("/api/archive/start", {"path":"../"}))
+        self.denied(400, lambda: self.post("/api/archive/start", {"path":""}))
+        self.assertEqual(self.post("/api/archive/start", {"path":"项目"}), 202)
+        j = self.wait_archive()
+        self.assertEqual(j["state"], "ready", j)
+        self.assertEqual(j["done"], j["total"])
+        self.assertEqual(j["completed_files"], 2)
+        url = "/api/archive/download?id=" + j["id"]
+        data = self.get(url)
+        self.assertEqual(len(data), j["size"])
+        self.assertEqual(self.get(url), data)
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            self.assertEqual(z.testzip(), None)
+            self.assertIn("项目/空目录/", z.namelist())
+            self.assertEqual(z.read("项目/说明.txt"), b"hello" * 10000)
+            self.assertEqual(z.read("项目/.hidden"), b"hidden")
+        self.denied(404, lambda: self.get("/api/archive/download?id=missing"))
+
+    def test_archive_git(self):
+        import subprocess
+        p = self.root / "repo"
+        p.mkdir()
+        subprocess.run(["git", "init", "-q", str(p)], check=True)
+        (p / ".gitignore").write_text("ignored.bin\n")
+        (p / "ignored.bin").write_bytes(b"skip")
+        (p / "readme.txt").write_text("keep")
+        self.assertEqual(self.post("/api/archive/start", {"path":"repo", "git_only":True}), 202)
+        j = self.wait_archive()
+        self.assertEqual(j["state"], "ready", j)
+        with zipfile.ZipFile(io.BytesIO(self.get("/api/archive/download?id="+j["id"]))) as z:
+            self.assertEqual(set(z.namelist()), {"repo/", "repo/.gitignore", "repo/readme.txt"})
+
+    def test_archive_cancel(self):
+        from unittest.mock import patch
+        p = self.root / "slow"
+        p.mkdir()
+        started, release = threading.Event(), threading.Event()
+        original = self.srv.archives._scan
+        def slow_scan(job, source):
+            started.set()
+            release.wait(5)
+            return original(job, source)
+        with patch.object(self.srv.archives, "_scan", side_effect=slow_scan):
+            self.assertEqual(self.post("/api/archive/start", {"path":"slow"}), 202)
+            try:
+                self.assertTrue(started.wait(2))
+                j = json.loads(self.get("/api/archives"))["jobs"][0]
+                self.assertEqual(j["state"], "scanning")
+                self.denied(400, lambda: self.post("/api/archive/start", {"path":"slow"}))
+                self.denied(404, lambda: self.get("/api/archive/download?id="+j["id"]))
+                self.assertEqual(self.post("/api/archive/cancel", {"id":j["id"]}), 200)
+            finally:
+                release.set()
+            self.assertEqual(self.wait_archive()["state"], "cancelled")
+            self.assertFalse(list(self.srv.archives.cache.glob("*.zip")))
 
     def test_favorites(self):
         from server import FavoriteStore
