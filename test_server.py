@@ -80,6 +80,23 @@ class TestAPI(unittest.TestCase):
             self.assertEqual(data[:8], b"\x89PNG\r\n\x1a\n")
             self.assertEqual(struct.unpack(">II", data[16:24]), (size, size))
 
+    def test_pwa_cross_site_launch(self):
+        headers = {"Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "navigate",
+                   "Sec-Fetch-Dest": "document"}
+        with urlopen(Request(self.base + "/", headers=headers)) as response:
+            self.assertEqual(response.status, 200)
+            self.assertIn(b'id="install-app"', response.read())
+        for path in ("/manifest.webmanifest", "/icon-192.png", "/icon-512.png", "/icon-180.png"):
+            with urlopen(Request(self.base + path, headers=headers)) as response:
+                self.assertEqual(response.status, 200)
+        for path in ("/api/list", "/api/favorites", "/api/download?path=test.txt", "/api/archives"):
+            self.denied(403, lambda: urlopen(Request(self.base + path, headers=headers)))
+        headers.update({"Origin": self.base, "X-EFM-Request": "1"})
+        self.denied(403, lambda: urlopen(Request(self.base + "/api/mkdir",
+                    data=b'{"name":"blocked"}', headers=headers)))
+        self.denied(403, lambda: urlopen(Request(self.base + "/",
+                    headers={"Host": "other.invalid", "Sec-Fetch-Site": "cross-site"})))
+
     def wait_archive(self):
         deadline = time.monotonic() + 10
         while time.monotonic() < deadline:

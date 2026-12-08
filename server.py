@@ -261,7 +261,14 @@ class Handler(BaseHTTPRequestHandler):
         if write and (self.headers.get("Origin") not in origins or
                       self.headers.get("X-EFM-Request") != "1"):
             raise Problem(403, "Origin check failed")
-        if self.headers.get("Sec-Fetch-Site") == "cross-site":
+        # Launching a web app or following a link from another app can carry
+        # cross-site fetch metadata. Only the public shell and its fixed
+        # installation assets may be loaded this way, never file APIs.
+        if self.headers.get("Sec-Fetch-Site") == "cross-site" and (
+            write or urlsplit(self.path).path not in (
+                "/", "/manifest.webmanifest", "/icon-192.png", "/icon-512.png", "/icon-180.png"
+            )
+        ):
             raise Problem(403, "Cross-site request denied")
 
     def length(self, limit):
