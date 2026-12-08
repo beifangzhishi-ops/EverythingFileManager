@@ -61,6 +61,25 @@ class TestAPI(unittest.TestCase):
         self.denied(503, lambda: self.get("/api/search?q=hello"))
         self.assertEqual(json.loads(self.get("/api/list"))["items"],[])
 
+    def test_pwa_assets(self):
+        import struct
+        with urlopen(self.base + "/") as response:
+            self.assertIn("manifest-src 'self'", response.headers["Content-Security-Policy"])
+            self.assertIn(b'href="/manifest.webmanifest"', response.read())
+        with urlopen(self.base + "/manifest.webmanifest") as response:
+            self.assertTrue(response.headers["Content-Type"].startswith("application/manifest+json"))
+            manifest = json.load(response)
+        self.assertEqual(manifest["display"], "standalone")
+        self.assertEqual(manifest["start_url"], "/")
+        self.assertEqual(manifest["scope"], "/")
+        self.assertEqual({i["sizes"] for i in manifest["icons"]}, {"192x192", "512x512"})
+        for path, size in [(i["src"], int(i["sizes"].split("x")[0])) for i in manifest["icons"]] + [("/icon-180.png", 180)]:
+            with urlopen(self.base + path) as response:
+                self.assertEqual(response.headers["Content-Type"], "image/png")
+                data = response.read()
+            self.assertEqual(data[:8], b"\x89PNG\r\n\x1a\n")
+            self.assertEqual(struct.unpack(">II", data[16:24]), (size, size))
+
     def wait_archive(self):
         deadline = time.monotonic() + 10
         while time.monotonic() < deadline:

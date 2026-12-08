@@ -40,6 +40,8 @@ python server.py --full --device local --port 8765 --public-origin https://your-
 
 ## Tailscale 内网 HTTPS
 
+手机安装：通过 Chrome 或 Edge 打开现有 Tailscale HTTPS 地址，点击页面右上角「安装到桌面」（浏览器提供安装事件时显示），或使用浏览器菜单中的安装应用/添加到主屏幕。iPhone 使用 Safari 分享菜单的「添加到主屏幕」。安装后以独立窗口启动，仍通过内网访问服务；不缓存文件内容，不提供离线文件操作。
+
 在 Windows 主机安装并登录 Tailscale，启用 MagicDNS 和 HTTPS。使用管理员终端执行：
 
 ```powershell

@@ -287,11 +287,27 @@ class Handler(BaseHTTPRequestHandler):
         def describe(r, p, key):
             return item(r, p) if key is None else mounted_item(mounts, key, p)
         if not write:
+            pwa_assets = {
+                "/manifest.webmanifest": "application/manifest+json; charset=utf-8",
+                "/icon-192.png": "image/png",
+                "/icon-512.png": "image/png",
+                "/icon-180.png": "image/png",
+            }
+            if url.path in pwa_assets:
+                data = (BASE / url.path[1:]).read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Type", pwa_assets[url.path])
+                self.send_header("Cache-Control", "no-cache")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+                return
             if url.path == "/":
                 data = (BASE / "index.html").read_bytes()
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
-                self.send_header("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'")
+                self.send_header("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; manifest-src 'self'; img-src 'self'; base-uri 'none'; frame-ancestors 'none'")
                 self.send_header("Cache-Control", "no-store")
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()

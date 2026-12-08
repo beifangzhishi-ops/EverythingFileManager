@@ -50,6 +50,14 @@ function boot(session = new Map(), local = new Map(), options = {}) {
 (async () => {
   const first = boot();
   await flush();
+  let prompted = false;
+  first.events.beforeinstallprompt({preventDefault(){}, prompt(){prompted=true;return Promise.resolve()},userChoice:Promise.resolve({outcome:'accepted'})});
+  assert.equal(first.element('install-app').hidden,false);
+  await first.element('install-app').onclick();
+  assert.equal(prompted,true);
+  assert.equal(first.element('install-app').hidden,true);
+  first.events.appinstalled();
+  assert.equal(first.element('install-app').hidden,true);
   assert.equal(first.view().mode, 'favorites');
   assert.equal(first.element('list').children.length, 100);
   assert.equal(first.window.history.scrollRestoration, 'manual');
