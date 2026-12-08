@@ -11,23 +11,31 @@ main{padding:10px 12px}h1{font-size:18px;margin:0 0 2px}main>small{display:none}
 #toast{position:fixed;z-index:10;left:50%;bottom:calc(24px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);width:max-content;max-width:calc(100% - 32px);padding:10px 16px;border-radius:10px;background:#166534;color:white;font-size:14px;overflow-wrap:anywhere;text-align:center;box-shadow:0 4px 18px #0004;pointer-events:none}#toast:empty{visibility:hidden}#toast.error{background:#991b1b}#rename{width: min(360px,95vw)}#rename h2{font-size:17px;margin:0 0 8px}#rename p{font-size:14px;overflow-wrap:anywhere}#rename form{display:block;margin:0}#rename input{width:100%}
 button{touch-action:manipulation;-webkit-tap-highlight-color:transparent;transition:background-color .12s,transform .12s,opacity .12s}button:not(:disabled):active{transform:scale(.94);background:#285bd6;border-color:#285bd6;color:white}button:focus-visible,select:focus-visible{outline:2px solid #6389f4;outline-offset:2px}button:disabled{cursor:default}.tools button:disabled:not([hidden]){display:inline-block}#toast.notice{background:#334155}#list[aria-busy="true"]{opacity:.6}#new-error{color:#b91c1c;font-size:13px;width:100%;overflow-wrap:anywhere}#new-error:empty{display:none}@media(prefers-color-scheme:dark){#new-error{color:#fca5a5}}
 #archive-panel{margin:6px 0;padding:8px;border:1px solid #94a3b855;border-radius:7px;font-size:12px}#archive-panel[hidden]{display:none}.archive-job{margin:5px 0;display:flex;gap:6px;align-items:center;flex-wrap:wrap}.archive-job strong{overflow-wrap:anywhere;flex:1}.archive-job progress{width:100%;height:9px}.archive-job .meta{width:100%;overflow-wrap:anywhere}#archive-dialog form{display:block;margin:0}#archive-dialog p{font-size:13px;overflow-wrap:anywhere}#archive-dialog label{display:flex;gap:5px;align-items:center;font-size:13px}#archive-dialog input{width:auto}
-#app-heading{display:flex;align-items:center;justify-content:space-between;gap:8px}#install-app{font-size:12px;padding:4px 8px}#install-app[hidden]{display:none}
+#shared-panel{margin:6px 0;padding:8px;border:1px solid #94a3b8;border-radius:7px;font-size:13px}#shared-panel[hidden]{display:none}#shared-files{max-height:100px;overflow:auto;overflow-wrap:anywhere}#share-progress{width:100%}#share-progress[hidden]{display:none}#share-name,#share-status{overflow-wrap:anywhere}#app-heading{display:flex;align-items:center;justify-content:space-between;gap:8px}#install-app{font-size:12px;padding:4px 8px}#install-app[hidden]{display:none}
 </style></head><body><main>
 <div id="app-heading"><h1>Everything File Manager</h1><button id="install-app" hidden>安装到桌面</button></div><small>Everything · Tailscale 内网</small>
 <form id="search"><input id="q" type="search" placeholder="搜索文件，例如 ext:txt 或 CFD" required><button class="primary">搜索</button></form>
 <div class="path" id="path"></div>
-<div class="tools"><button id="back" aria-label="后退" title="后退">←</button><button id="forward" aria-label="前进" title="前进">→</button><button id="home">根目录</button><button id="favorites" aria-pressed="false">收藏</button><button id="up">上一级</button><button id="mkdir">新建文件夹</button><button id="create">新建文件</button><button id="upload">上传</button><input id="file" type="file" multiple></div>
+<div class="tools"><button id="back" aria-label="后退" title="后退">←</button><button id="forward" aria-label="前进" title="前进">→</button><button id="home">根目录</button><button id="desktop" hidden>桌面</button><button id="favorites" aria-pressed="false">收藏</button><button id="up">上一级</button><button id="mkdir">新建文件夹</button><button id="create">新建文件</button><button id="upload">上传</button><input id="file" type="file" multiple></div>
 <div class="sorting"><label for="sort">排序</label><select id="sort"><option value="name">名称</option><option value="modified">修改日期</option><option value="type">类型</option></select><button id="order" aria-label="切换排序方向">↑ 升序</button></div>
+<section id="shared-panel" hidden><strong id="shared-title"></strong><div id="shared-files"></div><div id="shared-destination"></div><div class="tools"><button id="shared-last">上次目录</button><button id="shared-upload" class="primary">上传到此目录</button><button id="shared-discard">取消接收</button></div></section>
 <div id="archive-panel" hidden><strong>打包任务</strong><div id="archive-jobs"></div></div>
 <div id="status" role="status"></div><div id="list"></div>
-<dialog id="archive-dialog"><form id="archive-form"><strong>打包下载</strong><p id="archive-name"></p><label><input id="archive-git" type="checkbox"> Git 精简模式（不含 .git 和未跟踪的忽略文件）</label><menu><button type="button" id="archive-close">取消</button><button id="archive-submit" class="primary">开始打包</button></menu></form></dialog>
+<dialog id="archive-dialog"><form id="archive-form"><strong>打包下载</strong><p id="archive-name"></p><label><input id="archive-git" type="checkbox"> Git 精简模式（不含 .git 和未跟踪的忽略文件）</label><menu><button type="button" id="archive-close">取消</button><button id="archive-share" hidden>打包并分享</button><button id="archive-submit" class="primary">开始打包</button></menu></form></dialog>
 <dialog id="dialog"><form id="newform"><label id="newtitle" for="name"></label><input id="name" placeholder="名称" required><textarea id="content" placeholder="文件内容（可留空）"></textarea><div id="new-error" role="alert"></div><menu><button type="button" id="cancel">取消</button><button id="new-submit" class="primary">创建</button></menu></form></dialog>
 <dialog id="rename" aria-labelledby="rename-title"><form method="dialog"><h2 id="rename-title">上传失败：文件重名</h2><p id="rename-reason"></p><label for="rename-name">新文件名</label><input id="rename-name" required><menu><button id="rename-cancel" type="submit" value="cancel" formnovalidate>取消上传</button><button type="submit" value="retry" class="primary">重命名并上传</button></menu></form></dialog>
+<dialog id="share-dialog"><strong>分享文件</strong><p id="share-name"></p><progress id="share-progress"></progress><p id="share-status" role="status"></p><menu><button id="share-close">关闭</button><button id="share-send" class="primary" disabled>打开系统分享</button></menu></dialog>
 <div id="toast" role="status" aria-live="polite" aria-atomic="true"></div>
-</main><script>
+</main><script src="/share-store.js"></script><script>
 const $=id=>document.getElementById(id);let path='',mode='list',kind='',seq=0,full=false,query='',order='asc',busy=false;
 const status=s=>$('status').textContent=s;
-let toastTimer,uploading=false,uploadProgress='',creating=false;
+let toastTimer,uploading=false,uploadProgress='',creating=false,desktop=null,lastDirectory=readLastDirectory(),directoryReady=false;
+const shareSupported=typeof navigator!=='undefined'&&typeof navigator.share==='function'&&typeof navigator.canShare==='function';
+const shareParam=typeof location!=='undefined'?new URLSearchParams(location.search||'').get('share'):null;
+let sharedId=shareParam,sharedFiles=[],sharingFile=null,shareAbort=null;
+function readLastDirectory(){try{return localStorage.getItem('efm.lastDirectory')||null}catch(e){return null}}
+function rememberDirectory(p){if(!p)return;lastDirectory=p;try{localStorage.setItem('efm.lastDirectory',p)}catch(e){}}
+function forgetDirectory(p){if(lastDirectory!==p)return;lastDirectory=null;try{localStorage.removeItem('efm.lastDirectory')}catch(e){}}
 function toast(message,error=false,notice=false){clearTimeout(toastTimer);const el=$('toast');el.className=error?'error':notice?'notice':'';el.textContent=message;toastTimer=setTimeout(()=>{el.textContent=''},error?5000:2500)}
 function feedback(message,error=false){status(message);toast(message,error)}
 let installPrompt=null;
@@ -103,14 +111,14 @@ function showFavorites(scroll=0,waitForSync=!favoritesReady,record=true){startNa
 function renderFavorites(){const key=$('sort').value,dir=order==='asc'?1:-1;const cmp=(a,b)=>String(a||'').localeCompare(String(b||''),'zh-CN',{numeric:true,sensitivity:'base'});const items=[...favorites].sort((a,b)=>dir*(key==='modified'?(a.modified||0)-(b.modified||0):cmp(a[key],b[key]))||cmp(a.name,b.name)||cmp(a.path,b.path));render(items);status(items.length?items.length+' 项收藏':'暂无收藏，点击文件或文件夹旁的 ☆ 添加')}
 async function copyPath(x){const value=x.absolute_path||x.path;try{if(!navigator.clipboard?.writeText)throw Error('Clipboard unavailable');await navigator.clipboard.writeText(value);feedback('已复制路径');return}catch(e){}const field=document.createElement('textarea');field.value=value;field.readOnly=true;field.style.cssText='position:fixed;left:0;top:0;opacity:0';document.body.append(field);let copied=false;try{field.focus();field.select();field.setSelectionRange(0,value.length);copied=document.execCommand('copy')}catch(e){}finally{field.remove()}if(copied)feedback('已复制路径');else{feedback('自动复制失败，请手动复制路径',true);window.prompt('复制完整路径：',value)}}
 function download(x){toast('已请求下载：'+x.name,false,true);status('已请求下载：'+x.name);location.href='/api/download?path='+encodeURIComponent(x.path)}
-function render(items){visibleItems=items;$('list').replaceChildren();for(const x of items){const row=document.createElement('div');row.className='row';const info=document.createElement('div');info.className='info';const n=document.createElement('div');n.className='name';n.textContent=x.name;n.title=x.name;const m=document.createElement('div');m.className='meta absolute';m.textContent=x.absolute_path||x.path;m.title=m.textContent;const d=document.createElement('div');d.className='meta date';d.textContent=x.modified!=null?fmtDate(x.modified):'';d.hidden=x.modified==null;info.append(n,m,d);const a=document.createElement('div');a.className='actions';if(x.directory){a.append(button('打开',()=>browse(x.path)));if(!full||x.path.includes('/')){const pack=button('打包',()=>openArchive(x));pack.title='打包下载 ZIP';a.append(pack)}}else a.append(button('下载',()=>download(x)));a.append(button('所在目录',()=>browse(parent(x.path))));const copy=button('复制',()=>copyPath(x));copy.title='复制完整路径';copy.setAttribute('aria-label','复制 '+x.name+' 的完整路径');const saved=isFavorite(x),star=button(saved?'★':'☆',()=>toggleFavorite(x,star));star.className='star';star.title=saved?'取消收藏':'收藏';star.setAttribute('aria-label',star.title+' '+x.name);star.setAttribute('aria-pressed',String(saved));a.append(copy,star);row.append(info,a);$('list').append(row)}}
-function controls(){navControls();$('path').textContent=mode==='favorites'?'我的收藏':mode==='search'?'搜索结果：'+query:'当前目录：/'+path;$('favorites').setAttribute('aria-pressed',String(mode==='favorites'));for(const id of ['mkdir','create','upload','up']){const b=$(id);b.hidden=mode!=='list'||((id==='up'||full)&&!path);b.disabled=b.hidden||busy||(id==='upload'&&uploading)}$('upload').textContent=uploading?'上传中'+(uploadProgress?' '+uploadProgress:'…'):'上传';$('sort').disabled=busy;$('order').disabled=busy;const search=$('search').querySelector('button');search.disabled=busy;search.textContent=busy&&mode==='search'?'搜索中…':'搜索';$('list').setAttribute('aria-busy',String(busy))}
-async function browse(p='',scroll=0,record=true){startNavigation('list',p,record);const id=++seq;mode='list';path=p;busy=true;beginView(scroll);render([]);controls();status('读取目录…');try{const x=await api('/api/list?path='+encodeURIComponent(p)+sortParams());if(id!==seq)return;render(x.items);status(x.items.length+' 项'+(x.limited?'（已限制显示）':''))}catch(e){if(id===seq){render([]);feedback('读取目录失败：'+errorReason(e),true)}}finally{if(id===seq){busy=false;controls();finishView()}}}
+function render(items){visibleItems=items;$('list').replaceChildren();for(const x of items){const row=document.createElement('div');row.className='row';const info=document.createElement('div');info.className='info';const n=document.createElement('div');n.className='name';n.textContent=x.name;n.title=x.name;const m=document.createElement('div');m.className='meta absolute';m.textContent=x.absolute_path||x.path;m.title=m.textContent;const d=document.createElement('div');d.className='meta date';d.textContent=x.modified!=null?fmtDate(x.modified):'';d.hidden=x.modified==null;info.append(n,m,d);const a=document.createElement('div');a.className='actions';if(x.directory){a.append(button('打开',()=>browse(x.path)));if(!full||x.path.includes('/')){const pack=button('打包',()=>openArchive(x));pack.title='打包下载 ZIP';a.append(pack)}}else {a.append(button('下载',()=>download(x)));if(shareSupported)a.append(button('分享',()=>prepareShare(x.name,'/api/download?path='+encodeURIComponent(x.path),x.size)))}a.append(button('所在目录',()=>browse(parent(x.path))));const copy=button('复制',()=>copyPath(x));copy.title='复制完整路径';copy.setAttribute('aria-label','复制 '+x.name+' 的完整路径');const saved=isFavorite(x),star=button(saved?'★':'☆',()=>toggleFavorite(x,star));star.className='star';star.title=saved?'取消收藏':'收藏';star.setAttribute('aria-label',star.title+' '+x.name);star.setAttribute('aria-pressed',String(saved));a.append(copy,star);row.append(info,a);$('list').append(row)}}
+function controls(){navControls();$('desktop').hidden=!desktop;$('desktop').disabled=!desktop||busy;sharedControls();$('path').textContent=mode==='favorites'?'我的收藏':mode==='search'?'搜索结果：'+query:'当前目录：/'+path;$('favorites').setAttribute('aria-pressed',String(mode==='favorites'));for(const id of ['mkdir','create','upload','up']){const b=$(id);b.hidden=mode!=='list'||((id==='up'||full)&&!path);b.disabled=b.hidden||busy||(id==='upload'&&uploading)}$('upload').textContent=uploading?'上传中'+(uploadProgress?' '+uploadProgress:'…'):'上传';$('sort').disabled=busy;$('order').disabled=busy;const search=$('search').querySelector('button');search.disabled=busy;search.textContent=busy&&mode==='search'?'搜索中…':'搜索';$('list').setAttribute('aria-busy',String(busy))}
+async function browse(p='',scroll=0,record=true){startNavigation('list',p,record);const id=++seq;mode='list';path=p;directoryReady=false;busy=true;beginView(scroll);render([]);controls();status('读取目录…');try{const x=await api('/api/list?path='+encodeURIComponent(p)+sortParams());if(id!==seq)return false;directoryReady=true;rememberDirectory(p);render(x.items);status(x.items.length+' 项'+(x.limited?'（已限制显示）':''));return true}catch(e){if(id===seq){render([]);feedback('读取目录失败：'+errorReason(e),true);if([400,403,404].includes(e.status))forgetDirectory(p)}return false}finally{if(id===seq){busy=false;controls();finishView()}}}
 async function runSearch(q,scroll=0,record=true){startNavigation('search',q,record);const id=++seq;mode='search';query=q;busy=true;beginView(scroll);render([]);controls();status('正在查询 Everything…');try{const x=await api('/api/search?q='+encodeURIComponent(q)+sortParams());if(id!==seq)return;render(x.items);status(x.items.length+' 个结果（最多 200）')}catch(e){if(id===seq){render([]);feedback('搜索失败：'+errorReason(e),true)}}finally{if(id===seq){busy=false;controls();finishView()}}}
 $('search').onsubmit=e=>{e.preventDefault();runSearch($('q').value)};
 function changeSort(){saveSort();orderLabel();if(mode==='favorites')showFavorites();else if(mode==='search')runSearch(query);else browse(path)}
 $('sort').onchange=changeSort;$('order').onclick=()=>{order=order==='asc'?'desc':'asc';changeSort()};
-$('home').onclick=()=>browse('');$('up').onclick=()=>browse(parent(path));$('favorites').onclick=()=>{showFavorites();syncFavorites()};favoriteLabel();
+$('home').onclick=()=>browse('');$('desktop').onclick=()=>{if(desktop)return browse(desktop)};$('up').onclick=()=>browse(parent(path));$('favorites').onclick=()=>{showFavorites();syncFavorites()};favoriteLabel();
 window.addEventListener('focus',syncFavorites);document.addEventListener('visibilitychange',()=>{if(!document.hidden)syncFavorites()});setInterval(()=>{if(!document.hidden)syncFavorites()},10000);
 function openNew(k){kind=k;$('newtitle').textContent=k==='mkdir'?'新建文件夹':'新建文件';$('name').value='';$('content').value='';$('new-error').textContent='';$('content').hidden=k==='mkdir';$('dialog').showModal()}
 $('mkdir').onclick=()=>openNew('mkdir');$('create').onclick=()=>openNew('create');$('cancel').onclick=()=>$('dialog').close();
@@ -124,10 +132,10 @@ try{autoArchive=sessionStorage.getItem('efm.archive.auto')||''}catch(e){}
 function setAutoArchive(id){autoArchive=id;try{if(id)sessionStorage.setItem('efm.archive.auto',id);else sessionStorage.removeItem('efm.archive.auto')}catch(e){}}
 function archivePost(action,payload){return api('/api/archive/'+action,{method:'POST',headers:{'Content-Type':'application/json','X-EFM-Request':'1'},body:JSON.stringify(payload)})}
 function archiveDownload(j){location.href='/api/archive/download?id='+encodeURIComponent(j.id)}
-function openArchive(x){archiveTarget=x;$('archive-name').textContent=x.absolute_path||x.path;$('archive-git').checked=false;$('archive-dialog').showModal()}
+function openArchive(x){archiveTarget=x;$('archive-share').hidden=!shareSupported;$('archive-name').textContent=x.absolute_path||x.path;$('archive-git').checked=false;$('archive-dialog').showModal()}
 $('archive-close').onclick=()=>$('archive-dialog').close();
 $('archive-dialog').addEventListener('cancel',e=>{if(archiveStarting)e.preventDefault()});
-$('archive-form').onsubmit=async e=>{e.preventDefault();if(archiveStarting||!archiveTarget)return;archiveStarting=true;$('archive-submit').disabled=$('archive-close').disabled=true;try{const x=await archivePost('start',{path:archiveTarget.path,git_only:$('archive-git').checked});setAutoArchive(x.job.id);$('archive-dialog').close();toast('已开始打包',false,true);await pollArchives()}catch(e){feedback('打包失败：'+errorReason(e),true)}finally{archiveStarting=false;$('archive-submit').disabled=$('archive-close').disabled=false}};
+$('archive-form').onsubmit=async e=>{e.preventDefault();if(archiveStarting||!archiveTarget)return;archiveStarting=true;$('archive-share').disabled=$('archive-submit').disabled=$('archive-close').disabled=true;try{const x=await archivePost('start',{path:archiveTarget.path,git_only:$('archive-git').checked});if(e.submitter?.id!=='archive-share')setAutoArchive(x.job.id);$('archive-dialog').close();toast('已开始打包',false,true);await pollArchives()}catch(e){feedback('打包失败：'+errorReason(e),true)}finally{archiveStarting=false;$('archive-share').disabled=$('archive-submit').disabled=$('archive-close').disabled=false}};
 function archiveBytes(n){return n>=1073741824?(n/1073741824).toFixed(1)+' GB':n>=1048576?(n/1048576).toFixed(1)+' MB':(n/1024).toFixed(1)+' KB'}
 function renderArchives(jobs){
   $('archive-panel').hidden=!jobs.length;$('archive-jobs').replaceChildren();
@@ -135,7 +143,7 @@ function renderArchives(jobs){
     const row=document.createElement('div');row.className='archive-job';const name=document.createElement('strong');name.textContent=j.name;row.append(name);
     const active=j.state==='scanning'||j.state==='packing';
     if(active){const b=button('取消',async()=>{b.disabled=true;try{await archivePost('cancel',{id:j.id});await pollArchives()}catch(e){feedback('取消失败：'+errorReason(e),true);b.disabled=false}});row.append(b)}
-    if(j.state==='ready')row.append(button('下载',()=>archiveDownload(j)));
+    if(j.state==='ready'){row.append(button('下载',()=>archiveDownload(j)));if(shareSupported)row.append(button('分享',()=>prepareShare(j.name,'/api/archive/download?id='+encodeURIComponent(j.id),j.size)))}
     const p=document.createElement('progress');p.max=100;
     const percent=j.state==='ready'?100:Math.min(99,Math.floor(100*(j.total?j.done/j.total:j.files?j.completed_files/j.files:0)));
     if(j.state!=='scanning')p.value=percent;if(active||j.state==='ready')row.append(p);
@@ -149,19 +157,20 @@ async function pollArchives(){if(archivePolling)return;archivePolling=true;try{c
 setInterval(()=>{if(!document.hidden)pollArchives()},1000);
 window.addEventListener('focus',pollArchives);document.addEventListener('visibilitychange',()=>{if(!document.hidden)pollArchives()});pollArchives();
 $('upload').onclick=()=>$('file').click();
-$('file').onchange=async()=>{
-  const files=Array.from($('file').files);if(!files.length||uploading)return;
-  const target=path,batch=files.length>1,failed=[],skipped=[];let succeeded=0,lastName='';
+$('file').onchange=()=>uploadFiles(Array.from($('file').files),path);
+async function uploadFiles(files,target,onUploaded){
+  if(!files.length||uploading)return;
+  const batch=files.length>1,failed=[],skipped=[];let succeeded=0,lastName='';
   uploading=true;$('rename-cancel').textContent=batch?'跳过此文件':'取消上传';controls();
   try{
     for(const [i,f] of files.entries()){
-      let name=f.name;uploadProgress=batch?(i+1)+'/'+files.length:'';controls();
+      let name=f.name,uploaded=false;uploadProgress=batch?(i+1)+'/'+files.length:'';controls();
       while(true){
         const progress='正在上传'+(batch?' '+uploadProgress:'')+'：'+name;
         status(progress);toast(progress,false,true);
         try{
           await api('/api/upload?parent='+encodeURIComponent(target)+'&name='+encodeURIComponent(name),{method:'POST',headers:{'X-EFM-Request':'1'},body:f});
-          succeeded++;lastName=name;break;
+          succeeded++;lastName=name;uploaded=true;break;
         }catch(e){
           const reason=errorReason(e);status('上传失败：'+name+'：'+reason);
           if(e.status===409){
@@ -172,6 +181,7 @@ $('file').onchange=async()=>{
           break;
         }
       }
+      if(uploaded&&onUploaded)await onUploaded(f);
     }
     if(succeeded&&mode==='list'&&path===target)await browse(target,viewScroll);
     if(batch){
@@ -182,10 +192,67 @@ $('file').onchange=async()=>{
     else if(skipped.length){status('上传失败：'+skipped[0]+'（重名，已取消）');toast('已取消上传',false,true)}
     else feedback('上传失败：'+failed[0].reason,true);
   }finally{uploading=false;uploadProgress='';$('file').value='';controls()}
+}
+
+// Incoming files stay on the receiving device until the user confirms a directory.
+function sharedControls(){
+  $('shared-panel').hidden=!sharedFiles.length;
+  $('shared-title').textContent='收到 '+sharedFiles.length+' 个文件';
+  $('shared-files').textContent=sharedFiles.map(f=>f.name).join('、');
+  const ready=mode==='list'&&directoryReady&&!busy&&(!full||!!path);
+  $('shared-destination').textContent=ready?'保存至：/'+path:'请打开目标目录（可使用搜索、收藏或桌面）';
+  $('shared-last').disabled=!lastDirectory||uploading||busy;
+  $('shared-upload').disabled=!ready||uploading||!sharedFiles.length;
+  $('shared-discard').disabled=uploading;
+}
+$('shared-last').onclick=()=>lastDirectory&&browse(lastDirectory);
+async function clearShared(){
+  if(sharedId&&sharedId!=='error')await removeShared(sharedId);
+  sharedId=null;sharedFiles=[];history.replaceState(history.state,'','/');sharedControls();
+}
+$('shared-discard').onclick=async()=>{if(uploading)return;try{await clearShared();toast('已取消接收')}catch(e){feedback('清理分享失败，请重试',true)}};
+$('shared-upload').onclick=async()=>{
+  if(uploading||!directoryReady||mode!=='list'||busy||(full&&!path))return;
+  try{await uploadFiles([...sharedFiles],path,async f=>{
+    sharedFiles=sharedFiles.filter(x=>x!==f);
+    await saveShared(sharedId,sharedFiles);sharedControls();
+  });if(!sharedFiles.length)await clearShared()}catch(e){feedback('更新分享记录失败：'+errorReason(e),true)}
 };
+async function prepareShare(name,url,size){
+  if(!shareSupported)return;
+  if(shareAbort)shareAbort.abort();
+  const controller=new AbortController();shareAbort=controller;sharingFile=null;
+  $('share-name').textContent=name;$('share-status').textContent='正在准备文件…';$('share-progress').hidden=false;$('share-send').disabled=true;
+  if(!$('share-dialog').open)$('share-dialog').showModal();
+  try{
+    const r=await fetch(url,{signal:controller.signal});if(!r.ok)throw Error('HTTP '+r.status);
+    const blob=await r.blob();if(controller.signal.aborted)return;
+    const file=new File([blob],name,{type:blob.type||'application/octet-stream'});
+    if(!navigator.canShare({files:[file]}))throw Error('浏览器不支持分享此文件类型或大小，请下载后发送');
+    sharingFile=file;$('share-status').textContent='文件已准备好，点击打开系统分享';$('share-send').disabled=false;
+    if(navigator.userActivation?.isActive)await sendShare();
+  }catch(e){if(!controller.signal.aborted)$('share-status').textContent='分享准备失败：'+errorReason(e)}finally{if(shareAbort===controller)$('share-progress').hidden=true}
+}
+async function sendShare(){
+  if(!sharingFile)return;
+  $('share-send').disabled=true;
+  try{await navigator.share({files:[sharingFile]});closeShare();toast('已交给系统分享')}catch(e){if(e.name!=='AbortError')$('share-status').textContent='分享未完成：'+errorReason(e);$('share-send').disabled=!sharingFile}
+}
+function closeShare(){if(shareAbort)shareAbort.abort();shareAbort=null;sharingFile=null;$('share-send').disabled=true;if($('share-dialog').open)$('share-dialog').close()}
+$('share-send').onclick=sendShare;$('share-close').onclick=closeShare;$('share-dialog').addEventListener('cancel',closeShare);
+if(typeof navigator!=='undefined'&&navigator.serviceWorker)navigator.serviceWorker.register('/sw.js').catch(()=>feedback('系统接收分享注册失败',true));
+async function startView(){
+  if(sharedId){
+    if(sharedId==='error'){feedback('接收文件失败，请重新分享',true);history.replaceState(history.state,'','/');sharedId=null}
+    else{try{sharedFiles=await loadShared(sharedId)||[];if(!sharedFiles.length)await clearShared()}catch(e){feedback('读取分享文件失败，请重新分享',true)}}
+  }
+  if(!shareParam&&savedView)await restoreView(savedView,true);
+  else if(lastDirectory){const ok=await browse(lastDirectory,0,false);if(!ok)showFavorites(0,!favoritesReady,false)}
+  else showFavorites(0,!favoritesReady,false);
+  sharedControls();
+}
 saveNavMax();
-if(savedView)restoreView(savedView,true);
-else showFavorites(0,true,false);
+startView();
 syncFavorites().then(()=>{favoritesReady=true;if(mode==='favorites'&&restoringScroll)finishView()});
-api('/api/health').then(x=>{full=x.mode==='filesystem';controls()}).catch(()=>{});
+api('/api/health').then(x=>{full=x.mode==='filesystem';desktop=x.desktop||null;controls()}).catch(()=>{});
 </script></body></html>

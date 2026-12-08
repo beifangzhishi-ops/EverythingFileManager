@@ -147,6 +147,32 @@ def mounted_path(mounts, path, new=False):
     root, _, _ = mounts[key]
     return root, resolve(root, rel, new), key
 
+def desktop_path(mounts):
+    if mounts is None or os.name != "nt":
+        return None
+    from ctypes import wintypes
+    folder_id = (ctypes.c_ubyte * 16).from_buffer_copy(uuid.UUID("B4BFCC3A-DB2C-424C-B029-7FE99A87C641").bytes_le)
+    result = ctypes.c_void_p()
+    get_folder = ctypes.windll.shell32.SHGetKnownFolderPath
+    get_folder.argtypes = [ctypes.c_void_p, wintypes.DWORD, wintypes.HANDLE, ctypes.POINTER(ctypes.c_void_p)]
+    get_folder.restype = ctypes.c_long
+    try:
+        if get_folder(ctypes.byref(folder_id), 0, None, ctypes.byref(result)) != 0 or not result.value:
+            return None
+        desktop = Path(ctypes.wstring_at(result.value))
+        for key, (root, _, _) in mounts.items():
+            try:
+                rel = desktop.relative_to(root).as_posix()
+                path = key + ("/" + rel if rel != "." else "")
+                if mounted_path(mounts, path)[1].is_dir():
+                    return path
+            except (ValueError, OSError, Problem):
+                continue
+    finally:
+        if result.value:
+            ctypes.windll.ole32.CoTaskMemFree(result)
+    return None
+
 def mounted_item(mounts, key, p):
     root, device, _ = mounts[key]
     x = item(root, p)
@@ -295,6 +321,8 @@ class Handler(BaseHTTPRequestHandler):
             return item(r, p) if key is None else mounted_item(mounts, key, p)
         if not write:
             pwa_assets = {
+                "/sw.js": "text/javascript; charset=utf-8",
+                "/share-store.js": "text/javascript; charset=utf-8",
                 "/manifest.webmanifest": "application/manifest+json; charset=utf-8",
                 "/icon-192.png": "image/png",
                 "/icon-512.png": "image/png",
@@ -314,14 +342,14 @@ class Handler(BaseHTTPRequestHandler):
                 data = (BASE / "index.html").read_bytes()
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
-                self.send_header("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; manifest-src 'self'; img-src 'self'; base-uri 'none'; frame-ancestors 'none'")
+                self.send_header("Content-Security-Policy", "default-src 'none'; script-src 'self' 'unsafe-inline'; worker-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; manifest-src 'self'; img-src 'self'; base-uri 'none'; frame-ancestors 'none'")
                 self.send_header("Cache-Control", "no-store")
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
                 self.wfile.write(data)
                 return
             if url.path == "/api/health":
-                return self.reply({"device": self.server.device, "mode": "filesystem" if mounts else "local-test", "es": bool(self.server.es)})
+                return self.reply({"device": self.server.device, "mode": "filesystem" if mounts else "local-test", "es": bool(self.server.es), "desktop": desktop_path(mounts)})
             if url.path == "/api/favorites":
                 return self.reply({"items": self.server.favorites.list()})
             if url.path == "/api/archives":
@@ -366,7 +394,7 @@ class Handler(BaseHTTPRequestHandler):
                     raise Problem(400, "Not a file")
                 with p.open("rb") as f:
                     self.send_response(200)
-                    self.send_header("Content-Type", "application/octet-stream")
+                    self.send_header("Content-Type", mimetypes.guess_type(p.name)[0] or "application/octet-stream")
                     self.send_header("Content-Disposition", "attachment; filename*=UTF-8''" + quote(p.name, safe=""))
                     self.send_header("Content-Length", str(os.fstat(f.fileno()).st_size))
                     self.send_header("X-Content-Type-Options", "nosniff")

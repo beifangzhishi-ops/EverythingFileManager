@@ -30,15 +30,19 @@ function boot(session = new Map(), local = new Map(), options = {}) {
     addEventListener(name, fn) {events[name] = fn},
     scrollTo(x, y) {this.scrollY = Math.min(y, element('list').children.length * 30)}};
   const context = vm.createContext({
-    window, location: {href:''}, document: {getElementById: element, createElement: node, addEventListener() {}},
+    window, URLSearchParams, AbortController, File, Blob, navigator:options.navigator, location: {href:'',search:options.search||''}, document: {getElementById: element, createElement: node, addEventListener() {}},
+    loadShared:async id=>options.shared?.get(id),saveShared:async(id,files)=>options.shared?.set(id,files),removeShared:async id=>options.shared?.delete(id),
     sessionStorage: storage(session), localStorage: storage(local),
     setInterval() {}, setTimeout() {}, clearTimeout() {},
     fetch: async (url, opts) => {
       requests.push(url);
+      if (url.startsWith('/api/upload?') && options.uploads) {options.uploads.push({url,body:opts.body});return {ok:true,json:async()=>({})}}
+      if (url.startsWith('/api/download?') && options.download) return {ok:true,blob:async()=>options.download};
       if (url.startsWith('/api/archive') && options.archives) return {ok:true,json:async()=>options.archives(url,opts)};
       if (url.startsWith('/api/search?') && options.searchGate) await options.searchGate;
       if (url === '/api/favorites' && options.favoriteGate) await options.favoriteGate;
-      return {ok: true, json: async () => url === '/api/health' ? {mode: 'filesystem'} : {items}};
+      if (options.missing && url.startsWith('/api/list?path='+encodeURIComponent(options.missing)+'&')) return {ok:false,status:404,json:async()=>({error:'File or directory not found'})};
+      return {ok: true, json: async () => url === '/api/health' ? {mode: 'filesystem',desktop:'C/Users/Test/Desktop'} : {items}};
     }
   });
   vm.runInContext(script, context);
@@ -113,7 +117,42 @@ function boot(session = new Map(), local = new Map(), options = {}) {
   assert.equal(searchReload.window.scrollY, 0);
   const newTab = boot(new Map(), first.local);
   await flush();
-  assert.equal(newTab.view().mode, 'favorites');
+  assert.equal(newTab.view().mode, 'list');
+  assert.equal(newTab.view().path, 'C/Docs');
+  assert.equal(newTab.element('desktop').hidden,false);
+  await newTab.element('desktop').onclick();
+  assert.equal(newTab.view().path,'C/Users/Test/Desktop');
+  assert.equal(first.local.get('efm.lastDirectory'),'C/Users/Test/Desktop');
+  const missing = boot(new Map(), first.local, {missing:'C/Users/Test/Desktop'});
+  await flush();
+  assert.equal(missing.view().mode,'favorites');
+  assert.equal(first.local.has('efm.lastDirectory'),false);
+  const received = new File(['abc'],'a.txt',{type:'text/plain'}), other = new File(['def'],'b.txt',{type:'text/plain'});
+  const shared = new Map([['batch',[received,other]]]), uploads=[];
+  const shareLocal=new Map([['efm.lastDirectory','C/Docs']]);
+  const incoming=boot(new Map(),shareLocal,{search:'?share=batch',shared,uploads});
+  await flush();
+  assert.equal(incoming.view().path,'C/Docs');
+  assert.equal(incoming.element('shared-panel').hidden,false);
+  assert.equal(incoming.element('shared-upload').disabled,false);
+  assert.equal(uploads.length,0);
+  await incoming.run("runSearch('ext:txt')");
+  assert.equal(incoming.element('shared-upload').disabled,true);
+  await incoming.element('desktop').onclick();
+  await incoming.element('shared-upload').onclick();
+  assert.deepEqual(uploads.map(x=>x.body),[received,other]);
+  assert.ok(uploads.every(x=>new URL(x.url,'http://localhost').searchParams.get('parent')==='C/Users/Test/Desktop'));
+  assert.equal(shared.has('batch'),false);
+  assert.equal(incoming.element('shared-panel').hidden,true);
+  let sent;
+  const outgoing=boot(new Map(),new Map(),{navigator:{canShare:({files})=>files[0].type==='text/plain',share:async data=>{sent=data}},download:new Blob(['abc'],{type:'text/plain'})});
+  await flush();
+  await outgoing.run("prepareShare('a.txt','/api/download?path=C/a.txt',3)");
+  assert.equal(outgoing.element('share-send').disabled,false);
+  await outgoing.element('share-send').onclick();
+  assert.equal(sent.files[0].name,'a.txt');
+  assert.equal(await sent.files[0].text(),'abc');
+  assert.equal(outgoing.element('share-dialog').open,false);
   const nav = boot();
   await flush();
   assert.equal(nav.element('back').disabled,true);

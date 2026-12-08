@@ -7,6 +7,12 @@
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
+  "share_target": {
+    "action": "/share-target",
+    "method": "POST",
+    "enctype": "multipart/form-data",
+    "params": {"files": [{"name": "files", "accept": ["*/*"]}]}
+  },
   "background_color": "#f5f7fa",
   "theme_color": "#285bd6",
   "icons": [

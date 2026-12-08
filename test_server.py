@@ -72,6 +72,14 @@ class TestAPI(unittest.TestCase):
         self.assertEqual(manifest["display"], "standalone")
         self.assertEqual(manifest["start_url"], "/")
         self.assertEqual(manifest["scope"], "/")
+        self.assertEqual(manifest["share_target"]["method"], "POST")
+        self.assertEqual(manifest["share_target"]["action"], "/share-target")
+        self.assertEqual(manifest["share_target"]["params"]["files"][0]["name"], "files")
+        for path in ("/sw.js", "/share-store.js"):
+            with urlopen(self.base + path) as response:
+                self.assertIn("javascript", response.headers["Content-Type"])
+                self.assertTrue(response.read())
+        self.assertIsNone(json.loads(self.get("/api/health"))["desktop"])
         self.assertEqual({i["sizes"] for i in manifest["icons"]}, {"192x192", "512x512"})
         for path, size in [(i["src"], int(i["sizes"].split("x")[0])) for i in manifest["icons"]] + [("/icon-180.png", 180)]:
             with urlopen(self.base + path) as response:
