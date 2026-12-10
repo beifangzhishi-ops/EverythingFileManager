@@ -20,7 +20,7 @@ button{touch-action:manipulation;-webkit-tap-highlight-color:transparent;transit
 <div class="path" id="path"></div>
 <div class="tools"><button id="back" aria-label="后退" title="后退">←</button><button id="forward" aria-label="前进" title="前进">→</button><button id="home">根目录</button><button id="desktop" hidden>桌面</button><button id="favorites" aria-pressed="false">收藏</button><button id="up">上一级</button><button id="mkdir">新建文件夹</button><button id="create">新建文件</button><button id="upload">上传</button><input id="file" type="file" multiple></div>
 <div class="sorting"><button id="selection-toggle">多选</button><label for="sort">排序</label><select id="sort"><option value="name">名称</option><option value="modified">修改日期</option><option value="type">类型</option></select><button id="order" aria-label="切换排序方向">↑ 升序</button></div>
-<section id="shared-panel" hidden><strong id="shared-title"></strong><div id="shared-files"></div><div id="shared-destination"></div><div class="tools"><button id="shared-last">上次目录</button><button id="shared-upload" class="primary">上传到此目录</button><button id="shared-discard">取消接收</button></div></section>
+<section id="shared-panel" hidden><strong id="shared-title"></strong><div id="shared-files"></div><div id="shared-destination"></div><div class="tools"><button id="shared-desktop" class="primary">上传到桌面</button><button id="shared-upload">选择上传目录</button><button id="shared-discard">取消上传</button></div></section>
 <div id="archive-panel" hidden><strong>打包任务</strong><div id="archive-jobs"></div></div>
 <div id="status" role="status"></div><div id="list"></div>
 <div id="selection-bar" hidden><button id="selection-count">已选 0 项</button><button id="selection-all">全选本页</button><button id="selection-download">下载</button><button id="selection-share">分享</button><button id="selection-exit">退出</button></div>
@@ -53,7 +53,7 @@ const shareSupported=!!nativeBridge||(typeof navigator!=='undefined'&&typeof nav
 const appBase=typeof location!=='undefined'?(location.pathname||'/').replace(/\/?$/,'/'):'/';
 const appUrl=url=>appBase+url.replace(/^\//,'');
 const shareParam=typeof location!=='undefined'?new URLSearchParams(location.search||'').get('share'):null;
-let sharedId=shareParam,sharedFiles=[],sharingFile=null,shareAbort=null,nativeTransferId=null,nativeImporting=false;
+let sharedId=shareParam,sharedFiles=[],sharingFile=null,shareAbort=null,nativeTransferId=null,nativeImporting=false,sharedChoosing=false;
 let nativeSequence=0,nativeReady=false,nativeQueueDirty=false;
 const nativePending=new Map();
 function nativeCall(op,args={},progress=null,onId=null){
@@ -260,27 +260,37 @@ function sharedControls(){
   $('shared-title').textContent=nativeImporting?'正在接收文件…（已就绪 '+sharedFiles.length+' 个）':'收到 '+sharedFiles.length+' 个文件';
   $('shared-files').textContent=sharedFiles.map(f=>f.name).join('、');
   const ready=mode==='list'&&directoryReady&&!busy&&(!full||!!path);
-  $('shared-destination').textContent=ready?'保存至：/'+path:'请打开目标目录（可使用搜索、收藏或桌面）';
-  $('shared-last').disabled=!lastDirectory||uploading||busy;
-  $('shared-upload').disabled=!ready||uploading||!sharedFiles.length;
+  const blocked=uploading||nativeImporting||!sharedFiles.length;
+  $('shared-destination').textContent=sharedChoosing?(ready?'保存至：/'+path:'请打开目标目录（可使用搜索、收藏或桌面）'):'';
+  $('shared-desktop').disabled=!desktop||blocked;
+  $('shared-desktop').className=sharedChoosing?'':'primary';
+  $('shared-upload').textContent=sharedChoosing?'上传到此目录':'选择上传目录';
+  $('shared-upload').className=sharedChoosing?'primary':'';
+  $('shared-upload').disabled=blocked||(sharedChoosing&&!ready);
   $('shared-discard').disabled=uploading||nativeImporting;
 }
-$('shared-last').onclick=()=>lastDirectory&&browse(lastDirectory);
+$('shared-desktop').onclick=()=>uploadShared(desktop);
 async function clearShared(){
   if(nativeBridge){for(const f of sharedFiles)await nativeCall('remove',{fileId:f.nativeId})}
   else if(sharedId&&sharedId!=='error')await removeShared(sharedId);
-  sharedId=null;sharedFiles=[];history.replaceState(history.state,'',appBase);sharedControls();
+  sharedId=null;sharedFiles=[];sharedChoosing=false;history.replaceState(history.state,'',appBase);sharedControls();
 }
-$('shared-discard').onclick=async()=>{if(uploading)return;try{await clearShared();toast('已取消接收')}catch(e){feedback('清理分享失败，请重试',true)}};
+$('shared-discard').onclick=async()=>{if(uploading||nativeImporting)return;try{await clearShared();toast('已取消上传')}catch(e){feedback('清理分享失败，请重试',true)}};
 $('shared-upload').onclick=async()=>{
-  if(uploading||!directoryReady||mode!=='list'||busy||(full&&!path))return;
-  try{await uploadFiles([...sharedFiles],path,async f=>{
+  if(uploading||nativeImporting||!sharedFiles.length)return;
+  if(!sharedChoosing){sharedChoosing=true;sharedControls();return}
+  if(!directoryReady||mode!=='list'||busy||(full&&!path))return;
+  await uploadShared(path);
+};
+async function uploadShared(target){
+  if(uploading||nativeImporting||!sharedFiles.length||target==null||(full&&!target))return;
+  try{await uploadFiles([...sharedFiles],target,async f=>{
     if(nativeBridge)await nativeCall('remove',{fileId:f.nativeId});
     sharedFiles=sharedFiles.filter(x=>x!==f);
     if(!nativeBridge)await saveShared(sharedId,sharedFiles);sharedControls();
   });if(!sharedFiles.length)await clearShared()}catch(e){feedback('更新分享记录失败：'+errorReason(e),true)}
   finally{if(nativeBridge&&nativeQueueDirty)await refreshNativeQueue()}
-};
+}
 async function nativeTransfer(op,name,url,size){
   if(nativeTransferId){toast('已有文件传输正在进行',false,true);return}
   const label=op==='download'?'下载文件':op==='open'?'打开文件':'分享文件';
