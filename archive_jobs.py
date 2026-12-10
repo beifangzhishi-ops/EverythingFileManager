@@ -61,12 +61,25 @@ class ArchiveJobs:
         with self.lock:
             return [self._public(j) for j in reversed(list(self.jobs.values()))]
 
-    def start(self, source, git_only=False):
-        source = Path(source).resolve(strict=True)
-        if not source.is_dir() or not source.name:
-            raise ArchiveError('请选择普通文件夹')
-        if source == self.cache or self.cache in source.parents:
+    def start(self, sources, git_only=False):
+        sources = list(dict.fromkeys(Path(p).resolve(strict=True) for p in sources))
+        sources = [p for p in sources if not any(q != p and q in p.parents for q in sources)]
+        if not sources or any(not p.name for p in sources):
+            raise ArchiveError('请选择普通文件或文件夹')
+        if git_only and (len(sources) != 1 or not sources[0].is_dir()):
+            raise ArchiveError('Git 精简模式仅支持单个文件夹')
+        if any(p == self.cache or self.cache in p.parents for p in sources):
             raise ArchiveError('不能打包临时归档目录')
+        names, roots = set(), []
+        for p in sources:
+            name = p.name
+            stem, suffix = (p.stem, p.suffix) if p.is_file() else (name, '')
+            i = 1
+            while name.casefold() in names:
+                name = f'{stem} ({i}){suffix}'
+                i += 1
+            names.add(name.casefold())
+            roots.append((p, name))
         with self.lock:
             if any(j['state'] in ('scanning', 'packing') for j in self.jobs.values()):
                 raise ArchiveError('已有打包任务正在运行')
@@ -79,12 +92,12 @@ class ArchiveJobs:
                 except OSError:
                     pass
             job_id = uuid.uuid4().hex
-            job = dict(id=job_id, name=source.name + '.zip', state='scanning',
+            job = dict(id=job_id, name=(sources[0].name if len(sources)==1 else '文件合集-' + time.strftime('%Y%m%d-%H%M%S')) + '.zip', state='scanning',
                        done=0, total=0, files=0, completed_files=0, current='',
                        size=0, error='', git_only=git_only,
                        cancel=threading.Event(), file=self.cache / (job_id + '.zip'))
             self.jobs[job_id] = job
-            threading.Thread(target=self._run, args=(job, source), daemon=True).start()
+            threading.Thread(target=self._run, args=(job, roots), daemon=True).start()
             return self._public(job)
 
     def cancel(self, job_id):
@@ -161,20 +174,35 @@ class ArchiveJobs:
                         raise ArchiveError(f'不支持的文件类型：{p}')
         return files, sorted(dirs)
 
-    def _run(self, job, source):
+    def _run(self, job, roots):
         try:
-            files, dirs = self._scan(job, source)
+            files, dirs = [], []
+            for source, name in roots:
+                self._check(job)
+                st = safe_stat(source)
+                if stat.S_ISDIR(st.st_mode):
+                    f, d = self._scan(job, source)
+                elif stat.S_ISREG(st.st_mode):
+                    f, d = [(source, st)], []
+                else:
+                    raise ArchiveError(f'不支持的文件类型：{source}')
+                def arc(p):
+                    return name if p == source else name + '/' + p.relative_to(source).as_posix()
+                files.extend((p, st, source, arc(p)) for p, st in f)
+                dirs.extend((p, source, arc(p)) for p in d)
             self._check(job)
-            self._update(job, state='packing', total=sum(s.st_size for _, s in files), files=len(files))
+            self._update(job, state='packing', total=sum(s.st_size for _, s, _, _ in files), files=len(files))
             done = 0
             with zipfile.ZipFile(job['file'], 'x', compression=zipfile.ZIP_DEFLATED, compresslevel=1, allowZip64=True) as out:
-                for folder in dirs:
+                for folder, source, arcname in dirs:
                     self._check(job)
+                    for parent in reversed(folder.parents):
+                        if parent == source or source in parent.parents: safe_stat(parent)
                     safe_stat(folder)
-                    out.write(folder, folder.relative_to(source.parent).as_posix() + '/')
-                for i, (p, before) in enumerate(files):
+                    out.write(folder, arcname + '/')
+                for i, (p, before, source, arcname) in enumerate(files):
                     self._check(job)
-                    self._update(job, current=p.relative_to(source).as_posix())
+                    self._update(job, current=arcname)
                     # Recheck the path after scanning; never intentionally follow links.
                     for parent in reversed(p.parents):
                         if parent == source or source in parent.parents:
@@ -182,7 +210,7 @@ class ArchiveJobs:
                     now = safe_stat(p)
                     if (now.st_size, now.st_mtime_ns) != (before.st_size, before.st_mtime_ns):
                         raise ArchiveError(f'文件在打包期间发生变化：{p.name}')
-                    info = zipfile.ZipInfo.from_file(p, p.relative_to(source.parent).as_posix(), strict_timestamps=False)
+                    info = zipfile.ZipInfo.from_file(p, arcname, strict_timestamps=False)
                     info.compress_type = zipfile.ZIP_DEFLATED
                     info._compresslevel = 1
                     read = 0

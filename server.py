@@ -18,6 +18,7 @@ from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit, quote
 from archive_jobs import ArchiveJobs, ArchiveError
+from file_details import preview_kind, extra_metadata, text_preview, pdf_page, scan_directory, IMAGES, MEDIA
 
 BASE = Path(__file__).resolve().parent
 CONFIG_PATH = BASE / "mounts.local.json"
@@ -342,7 +343,7 @@ class Handler(BaseHTTPRequestHandler):
                 data = (BASE / "index.html").read_bytes()
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
-                self.send_header("Content-Security-Policy", "default-src 'none'; script-src 'self' 'unsafe-inline'; worker-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; manifest-src 'self'; img-src 'self'; base-uri 'none'; frame-ancestors 'none'")
+                self.send_header("Content-Security-Policy", "default-src 'none'; script-src 'self' 'unsafe-inline'; worker-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; manifest-src 'self'; img-src 'self'; media-src 'self'; base-uri 'none'; frame-ancestors 'none'")
                 self.send_header("Cache-Control", "no-store")
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
@@ -388,6 +389,46 @@ class Handler(BaseHTTPRequestHandler):
             if url.path == "/api/search":
                 sort, order = sort_options(arg("sort", "name"), arg("order", "asc"))
                 return self.reply({"items": search(root, arg("q").strip(), self.server.es, mounts, self.server.device, sort, order)})
+            if url.path in ("/api/details", "/api/details/metadata", "/api/details/scan", "/api/details/preview"):
+                rel = arg("path")
+                r, p, key = locate(rel)
+                st = no_link(p)
+                directory = stat.S_ISDIR(st.st_mode)
+                kind = preview_kind(p) if stat.S_ISREG(st.st_mode) else None
+                if url.path == "/api/details":
+                    x = describe(r, p, key)
+                    x["path"] = rel
+                    if mounts is not None and rel == key: x["name"] = mounts[key][2]
+                    x.update(created=getattr(st, "st_birthtime", st.st_ctime if os.name == "nt" else None), accessed=st.st_atime,
+                             size=None if directory else st.st_size, preview=kind)
+                    return self.reply({"item": x})
+                if url.path == "/api/details/scan":
+                    if not directory: raise Problem(400, "Not a directory")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
+                    self.send_header("Cache-Control", "no-store")
+                    self.end_headers()
+                    events = scan_directory(p)
+                    try:
+                        for event in events:
+                            self.wfile.write((json.dumps(event, ensure_ascii=False) + "\n").encode("utf-8"))
+                            self.wfile.flush()
+                    except (OSError, ConnectionError): pass
+                    finally: events.close()
+                    return
+                if url.path == "/api/details/metadata":
+                    try: return self.reply({"metadata": extra_metadata(p) if kind else {}})
+                    except Exception as exc:
+                        raise Problem(422, "无法读取扩展属性：" + str(exc))
+                if kind == "text": return self.reply(text_preview(p))
+                if kind == "pdf":
+                    try: data = pdf_page(p, int(arg("page", "1")))
+                    except Exception as exc: raise Problem(422, "无法预览 PDF：" + str(exc))
+                    return self.preview_bytes(data, "image/png")
+                if kind in ("image", "audio", "video"):
+                    ext = p.suffix.lower().lstrip(".")
+                    return self.preview_file(p, (IMAGES if kind == "image" else MEDIA)[ext])
+                raise Problem(415, "不支持该文件的预览")
             if url.path == "/api/download":
                 _, p, _ = locate(arg("path"))
                 if not p.is_file():
@@ -413,13 +454,16 @@ class Handler(BaseHTTPRequestHandler):
                             return self.reply({"job": self.server.archives.cancel(job_id)})
                         except KeyError:
                             raise Problem(404, "任务不存在或已过期")
-                    rel, git_only = payload["path"], payload.get("git_only", False)
-                    if not isinstance(rel, str) or not rel or type(git_only) is not bool:
+                    paths, git_only = payload["paths"], payload.get("git_only", False)
+                    if not isinstance(paths, list) or not 1 <= len(paths) <= 1000 or type(git_only) is not bool or any(not isinstance(rel, str) or not rel for rel in paths):
                         raise ValueError()
-                    r, p, key = locate(rel)
-                    if p == r:
-                        raise Problem(400, "请选择普通文件夹，而不是磁盘根目录")
-                    return self.reply({"job": self.server.archives.start(p, git_only)}, 202)
+                    sources = []
+                    for rel in paths:
+                        r, p, key = locate(rel)
+                        if p == r:
+                            raise Problem(400, "请选择普通文件或文件夹，而不是磁盘根目录")
+                        sources.append(p)
+                    return self.reply({"job": self.server.archives.start(sources, git_only)}, 202)
                 except (ValueError, TypeError, KeyError):
                     raise Problem(400, "打包请求无效")
                 except ArchiveError as exc:
@@ -484,6 +528,51 @@ class Handler(BaseHTTPRequestHandler):
                     raise
                 return self.reply({"item": describe(r, p, key)}, 201)
         raise Problem(404, "Not found")
+
+    def preview_headers(self, content_type):
+        self.send_header("Content-Type", content_type)
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Content-Security-Policy", "default-src 'none'; sandbox")
+
+    def preview_bytes(self, data, content_type):
+        self.send_response(200)
+        self.preview_headers(content_type)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def preview_file(self, p, content_type):
+        with p.open("rb") as f:
+            size = os.fstat(f.fileno()).st_size
+            start, end = 0, size - 1
+            header = self.headers.get("Range")
+            if header:
+                match = re.fullmatch(r"bytes=(\d*)-(\d*)", header)
+                if match and size and any(match.groups()):
+                    a, b = match.groups()
+                    if a: start, end = int(a), min(int(b), end) if b else end
+                    else: start = max(0, size - int(b))
+                else: start = size
+                if not 0 <= start <= end < size:
+                    self.send_response(416)
+                    self.send_header("Content-Range", "bytes */%d" % size)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+            self.send_response(206 if header else 200)
+            self.preview_headers(content_type)
+            self.send_header("Accept-Ranges", "bytes")
+            if header: self.send_header("Content-Range", "bytes %d-%d/%d" % (start, end, size))
+            remaining = end - start + 1
+            self.send_header("Content-Length", str(remaining))
+            self.end_headers()
+            f.seek(start)
+            while remaining:
+                data = f.read(min(remaining, 1024 * 1024))
+                if not data: break
+                self.wfile.write(data)
+                remaining -= len(data)
 
     def run_route(self, write=False):
         try:

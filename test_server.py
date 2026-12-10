@@ -62,6 +62,60 @@ class TestAPI(unittest.TestCase):
         self.denied(503, lambda: self.get("/api/search?q=hello"))
         self.assertEqual(json.loads(self.get("/api/list"))["items"],[])
 
+    def test_details_and_scan(self):
+        folder = self.root / 'folder'
+        folder.mkdir()
+        (folder / 'sub').mkdir()
+        (folder / 'a.txt').write_text('hello', encoding='utf-8')
+        (folder / 'sub' / 'b.bin').write_bytes(b'abc')
+        x = json.loads(self.get('/api/details?path=folder/a.txt'))['item']
+        self.assertEqual((x['size'], x['preview'], x['path']), (5, 'text', 'folder/a.txt'))
+        self.assertIn('created', x)
+        self.assertEqual(json.loads(self.get('/api/details/preview?path=folder/a.txt'))['text'], 'hello')
+        d = json.loads(self.get('/api/details?path=folder'))['item']
+        self.assertIsNone(d['size'])
+        events = [json.loads(line) for line in self.get('/api/details/scan?path=folder').splitlines()]
+        self.assertFalse(events[0]['done'])
+        self.assertTrue(events[-1]['done'])
+        self.assertEqual(tuple(events[-1][k] for k in ('size','files','directories','skipped')), (8,2,1,0))
+        self.denied(404, lambda: self.get('/api/details?path=missing'))
+        self.denied(400, lambda: self.get('/api/details?path=../'))
+        self.denied(415, lambda: self.get('/api/details/preview?path=folder/sub/b.bin'))
+        self.denied(400, lambda: self.get('/api/details/scan?path=folder/a.txt'))
+        (folder / 'large.txt').write_bytes(b'x' * 140000)
+        preview = json.loads(self.get('/api/details/preview?path=folder/large.txt'))
+        self.assertTrue(preview['truncated'])
+        self.assertEqual(len(preview['text']), 128*1024)
+
+    def test_preview_range_and_metadata(self):
+        (self.root / 'sound.mp3').write_bytes(b'0123456789')
+        url = self.base + '/api/details/preview?path=sound.mp3'
+        with urlopen(Request(url, headers={'Range':'bytes=2-5'})) as r:
+            self.assertEqual(r.status, 206)
+            self.assertEqual(r.headers['Content-Range'], 'bytes 2-5/10')
+            self.assertEqual(r.read(), b'2345')
+        self.denied(416, lambda: urlopen(Request(url, headers={'Range':'bytes=20-'})))
+        (self.root / 'test.html').write_text('<script>alert(1)</script>', encoding='utf-8')
+        with urlopen(self.base + '/api/details/preview?path=test.html') as r:
+            self.assertEqual(r.headers.get_content_type(), 'application/json')
+            self.assertEqual(json.load(r)['text'], '<script>alert(1)</script>')
+
+    def test_optional_image_and_pdf(self):
+        try:
+            from PIL import Image
+            import fitz
+        except ImportError:
+            self.skipTest('Optional image/PDF libraries unavailable')
+        Image.new('RGB',(20,30)).save(self.root/'picture.png')
+        self.assertEqual(json.loads(self.get('/api/details/metadata?path=picture.png'))['metadata'], {'width':20,'height':30})
+        with fitz.open() as doc:
+            doc.new_page()
+            doc.new_page()
+            doc.save(str(self.root/'pages.pdf'))
+        self.assertEqual(json.loads(self.get('/api/details/metadata?path=pages.pdf'))['metadata']['pages'],2)
+        self.assertTrue(self.get('/api/details/preview?path=pages.pdf&page=2').startswith(b'\x89PNG'))
+        self.denied(422, lambda: self.get('/api/details/preview?path=pages.pdf&page=3'))
+
     def test_pwa_assets(self):
         import struct
         with urlopen(self.base + "/") as response:
@@ -125,10 +179,10 @@ class TestAPI(unittest.TestCase):
         (p / "空目录").mkdir()
         (p / "说明.txt").write_bytes(b"hello" * 10000)
         (p / ".hidden").write_bytes(b"hidden")
-        self.denied(403, lambda: self.post("/api/archive/start", {"path":"项目"}, False))
-        self.denied(400, lambda: self.post("/api/archive/start", {"path":"../"}))
-        self.denied(400, lambda: self.post("/api/archive/start", {"path":""}))
-        self.assertEqual(self.post("/api/archive/start", {"path":"项目"}), 202)
+        self.denied(403, lambda: self.post("/api/archive/start", {"paths":["项目"]}, False))
+        self.denied(400, lambda: self.post("/api/archive/start", {"paths":["../"]}))
+        self.denied(400, lambda: self.post("/api/archive/start", {"paths":[""]}))
+        self.assertEqual(self.post("/api/archive/start", {"paths":["项目"]}), 202)
         j = self.wait_archive()
         self.assertEqual(j["state"], "ready", j)
         self.assertEqual(j["done"], j["total"])
@@ -144,6 +198,26 @@ class TestAPI(unittest.TestCase):
             self.assertEqual(z.read("项目/.hidden"), b"hidden")
         self.denied(404, lambda: self.get("/api/archive/download?id=missing"))
 
+    def test_archive_multiple(self):
+        for name in ('first','second'):
+            (self.root/name).mkdir()
+            (self.root/name/'same.txt').write_text(name,encoding='utf-8')
+        (self.root/'first'/'empty').mkdir()
+        self.assertEqual(self.post('/api/archive/start', {'paths':['first/same.txt','second/same.txt','first','first/same.txt']}),202)
+        j=self.wait_archive()
+        self.assertEqual(j['state'],'ready',j)
+        self.assertEqual(j['files'],2)
+        with zipfile.ZipFile(io.BytesIO(self.get('/api/archive/download?id='+j['id']))) as z:
+            self.assertEqual(z.read('first/same.txt'),b'first')
+            self.assertEqual(z.read('same.txt'),b'second')
+            self.assertIn('first/empty/',z.namelist())
+        self.assertEqual(self.post('/api/archive/start', {'paths':['first/same.txt','second/same.txt']}),202)
+        j=self.wait_archive()
+        self.assertEqual(j['state'],'ready',j)
+        with zipfile.ZipFile(io.BytesIO(self.get('/api/archive/download?id='+j['id']))) as z:
+            self.assertEqual(z.read('same.txt'),b'first')
+            self.assertEqual(z.read('same (1).txt'),b'second')
+
     def test_archive_git(self):
         import subprocess
         p = self.root / "repo"
@@ -152,7 +226,7 @@ class TestAPI(unittest.TestCase):
         (p / ".gitignore").write_text("ignored.bin\n")
         (p / "ignored.bin").write_bytes(b"skip")
         (p / "readme.txt").write_text("keep")
-        self.assertEqual(self.post("/api/archive/start", {"path":"repo", "git_only":True}), 202)
+        self.assertEqual(self.post("/api/archive/start", {"paths":["repo"], "git_only":True}), 202)
         j = self.wait_archive()
         self.assertEqual(j["state"], "ready", j)
         with zipfile.ZipFile(io.BytesIO(self.get("/api/archive/download?id="+j["id"]))) as z:
@@ -169,12 +243,12 @@ class TestAPI(unittest.TestCase):
             release.wait(5)
             return original(job, source)
         with patch.object(self.srv.archives, "_scan", side_effect=slow_scan):
-            self.assertEqual(self.post("/api/archive/start", {"path":"slow"}), 202)
+            self.assertEqual(self.post("/api/archive/start", {"paths":["slow"]}), 202)
             try:
                 self.assertTrue(started.wait(2))
                 j = json.loads(self.get("/api/archives"))["jobs"][0]
                 self.assertEqual(j["state"], "scanning")
-                self.denied(400, lambda: self.post("/api/archive/start", {"path":"slow"}))
+                self.denied(400, lambda: self.post("/api/archive/start", {"paths":["slow"]}))
                 self.denied(404, lambda: self.get("/api/archive/download?id="+j["id"]))
                 self.assertEqual(self.post("/api/archive/cancel", {"id":j["id"]}), 200)
             finally:

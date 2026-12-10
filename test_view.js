@@ -5,11 +5,12 @@ const script = fs.readFileSync('index.html', 'utf8').split('<script>')[1].split(
 const flush = () => new Promise(resolve => setImmediate(resolve));
 const items = Array.from({length: 100}, (_, i) => ({name: 'item'+i, path: 'C/Docs/item'+i, modified: i}));
 function boot(session = new Map(), local = new Map(), options = {}) {
-  const elements = new Map(), events = {}, requests = [];
+  const elements = new Map(), events = {}, requests = [], timers = new Map();
+  let timerId=0;
   function node() {
     return {value: '', children: [], setAttribute() {}, append(...children) {this.children.push(...children)},
       replaceChildren() {this.children = []}, querySelector() {return this},
-      addEventListener(name, fn) {this[name] = fn}, showModal() {this.open=true}, close() {this.open=false}};
+      addEventListener(name, fn) {this[name==='close'?'onclose':name] = fn}, showModal() {this.open=true}, close() {this.open=false;this.onclose?.()}};
   }
   function element(id) {
     if (!elements.has(id)) elements.set(id, Object.assign(node(), {value: id === 'sort' ? 'name' : ''}));
@@ -33,12 +34,13 @@ function boot(session = new Map(), local = new Map(), options = {}) {
     window, URLSearchParams, AbortController, File, Blob, navigator:options.navigator, location: {href:'',pathname:options.prefix||'/',search:options.search||''}, document: {getElementById: element, createElement: node, addEventListener() {}},
     loadShared:async id=>options.shared?.get(id),saveShared:async(id,files)=>options.shared?.set(id,files),removeShared:async id=>options.shared?.delete(id),
     sessionStorage: storage(session), localStorage: storage(local),
-    setInterval() {}, setTimeout() {}, clearTimeout() {},
+    setInterval() {}, setTimeout(fn,ms) {const id=++timerId;timers.set(id,{fn,ms});return id}, clearTimeout(id) {timers.delete(id)},
     fetch: async (url, opts) => {
       requests.push(url);
       if (options.prefix) {assert.ok(url.startsWith(options.prefix));url='/'+url.slice(options.prefix.length)}
       if (url.startsWith('/api/upload?') && options.uploads) {options.uploads.push({url,body:opts.body});return {ok:true,json:async()=>({})}}
       if (url.startsWith('/api/download?') && options.download) return {ok:true,blob:async()=>options.download};
+      if (url.startsWith('/api/details') && options.details) return options.details(url,opts);
       if (url.startsWith('/api/archive') && options.archives) return {ok:true,json:async()=>options.archives(url,opts)};
       if (url.startsWith('/api/search?') && options.searchGate) await options.searchGate;
       if (url === '/api/favorites' && options.favoriteGate) await options.favoriteGate;
@@ -50,9 +52,44 @@ function boot(session = new Map(), local = new Map(), options = {}) {
   const run = code => vm.runInContext(code, context);
   const view = () => JSON.parse(session.get('efm.view'));
   const scroll = y => {window.scrollTo(0, y);events.scroll()};
-  return {session, local, window, events, requests, element, run, view, scroll, trail};
+  return {session, local, window, events, requests, element, run, view, scroll, trail, timers};
 }
 (async () => {
+  const details = boot(new Map(),new Map(),{prefix:'/efm/',details:async url=>({ok:true,json:async()=>url.includes('/preview?')?{text:'<script>text</script>',truncated:false}:{item:{name:'item0',path:'C/Docs/item0',size:42,type:'txt',preview:'text',modified:10,created:5}}})});
+  await flush();
+  details.scroll(300);
+  const before=details.view();
+  await details.element('list').children[0].children[0].onclick();
+  await flush();
+  assert.equal(details.element('details-dialog').open,true);
+  assert.equal(details.element('details-name').textContent,'item0');
+  assert.ok(details.requests.includes('/efm/api/details?path=C%2FDocs%2Fitem0'));
+  await details.run('showDetailPreview(detailState)');
+  assert.equal(details.element('details-preview-content').children[0].textContent,'<script>text</script>');
+  details.element('details-close').onclick();
+  assert.equal(details.element('details-dialog').open,false);
+  assert.deepEqual(details.view(),before);
+  assert.equal(details.window.scrollY,300);
+  const selection = boot();
+  await flush();
+  const info=selection.element('list').children[0].children[0];
+  info.onpointerdown({button:0,clientX:0,clientY:0});
+  info.onpointermove({clientX:20,clientY:0});
+  assert.equal([...selection.timers.values()].filter(t=>t.ms===500).length,0);
+  info.onpointerdown({button:0,clientX:0,clientY:0});
+  const long=[...selection.timers.values()].find(t=>t.ms===500);
+  assert.ok(long);long.fn();
+  assert.equal(selection.run('multiMode'),true);
+  assert.equal(selection.run('selectedItems.size'),1);
+  selection.element('list').children[0].children[1].onclick();
+  assert.equal(selection.run('selectedItems.size'),1);
+  selection.element('list').children[1].children[1].onpointerdown({button:0,clientX:0,clientY:0});
+  selection.element('list').children[1].children[1].onclick();
+  assert.equal(selection.run('selectedItems.size'),2);
+  await selection.run("browse('C/Other')");
+  assert.equal(selection.run('selectedItems.size'),2);
+  selection.element('selection-exit').onclick();
+  assert.equal(selection.run('selectedItems.size'),0);
   let registered;
   const prefix='/efm/', mounted=boot(new Map(),new Map(),{prefix,navigator:{serviceWorker:{register:async(url,opts)=>{registered=[url,opts.scope]}}}});
   await flush();
@@ -214,7 +251,7 @@ function boot(session = new Map(), local = new Map(), options = {}) {
   const archiveSession = new Map();
   const archives = (url,opts) => {
     if(url==='/api/archive/start'){
-      assert.deepEqual(JSON.parse(opts.body),{path:'C/Docs',git_only:true});
+      assert.deepEqual(JSON.parse(opts.body),{paths:['C/Docs'],git_only:true});
       return {job};
     }
     return {jobs:[job]};
@@ -224,7 +261,8 @@ function boot(session = new Map(), local = new Map(), options = {}) {
   packing.run("openArchive({name:'Docs',path:'C/Docs'})");
   packing.element('archive-git').checked=true;
   await packing.element('archive-form').onsubmit({preventDefault(){}});
-  assert.equal(archiveSession.get('efm.archive.auto'),'one');
+  await flush();
+  assert.equal(packing.element('archive-dialog').open,false);
   job={...job,state:'packing',total:100,done:47,files:2,completed_files:1};
   await packing.run('pollArchives()');
   assert.equal(packing.element('archive-jobs').children[0].children[2].value,47);
@@ -232,8 +270,9 @@ function boot(session = new Map(), local = new Map(), options = {}) {
   await flush();
   job={...job,state:'ready',done:100,completed_files:2,size:65};
   await resumed.run('pollArchives()');
+  assert.equal(resumed.run('location.href'),'');
+  resumed.element('archive-jobs').children[0].children[1].onclick();
   assert.equal(resumed.run('location.href'),'/api/archive/download?id=one');
-  assert.equal(archiveSession.has('efm.archive.auto'),false);
   resumed.run("location.href=''");
   await resumed.run('pollArchives()');
   assert.equal(resumed.run('location.href'),'');
