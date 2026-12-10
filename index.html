@@ -29,7 +29,7 @@ button{touch-action:manipulation;-webkit-tap-highlight-color:transparent;transit
 <dialog id="archive-dialog"><form id="archive-form"><strong>高级打包</strong><p id="archive-name"></p><label><input id="archive-git" type="checkbox"> Git 精简模式（不含 .git 和未跟踪的忽略文件）</label><menu><button type="button" id="archive-close">取消</button><button id="archive-submit" class="primary">开始打包</button></menu></form></dialog>
 <dialog id="dialog"><form id="newform"><label id="newtitle" for="name"></label><input id="name" placeholder="名称" required><textarea id="content" placeholder="文件内容（可留空）"></textarea><div id="new-error" role="alert"></div><menu><button type="button" id="cancel">取消</button><button id="new-submit" class="primary">创建</button></menu></form></dialog>
 <dialog id="rename" aria-labelledby="rename-title"><form method="dialog"><h2 id="rename-title">上传失败：文件重名</h2><p id="rename-reason"></p><label for="rename-name">新文件名</label><input id="rename-name" required><menu><button id="rename-cancel" type="submit" value="cancel" formnovalidate>取消上传</button><button type="submit" value="retry" class="primary">重命名并上传</button></menu></form></dialog>
-<dialog id="share-dialog"><strong>分享文件</strong><p id="share-name"></p><progress id="share-progress"></progress><p id="share-status" role="status"></p><menu><button id="share-close">关闭</button><button id="share-send" class="primary" disabled>打开系统分享</button></menu></dialog>
+<dialog id="share-dialog"><strong id="share-title">分享文件</strong><p id="share-name"></p><progress id="share-progress"></progress><p id="share-status" role="status"></p><menu><button id="share-close">关闭</button><button id="share-send" class="primary" disabled>打开系统分享</button></menu></dialog>
 <div id="toast" role="status" aria-live="polite" aria-atomic="true"></div>
 </main><script src="./share-store.js"></script><script>
 const $=id=>document.getElementById(id);let path='',mode='list',kind='',seq=0,full=false,query='',order='asc',busy=false;
@@ -48,18 +48,47 @@ async function calculateDetails(){const s=detailState;if(!s?.ready||!s.item.dire
 $('details-close').onclick=closeDetails;$('details-dialog').addEventListener('cancel',e=>{e.preventDefault();closeDetails()});$('details-dialog').addEventListener('close',()=>{if(!$('details-dialog').open&&detailState)closeDetails()});$('details-calculate').onclick=calculateDetails;$('details-prev').onclick=()=>{if(detailState&&detailState.page>1){detailState.page--;showDetailPreview(detailState)}};$('details-next').onclick=()=>{if(detailState&&detailState.page<detailState.metadata.pages){detailState.page++;showDetailPreview(detailState)}};
 const status=s=>$('status').textContent=s;
 let toastTimer,uploading=false,uploadProgress='',creating=false,desktop=null,lastDirectory=readLastDirectory(),directoryReady=false;
-const shareSupported=typeof navigator!=='undefined'&&typeof navigator.share==='function'&&typeof navigator.canShare==='function';
+const nativeBridge=typeof window.EFMNative?.postMessage==='function'?window.EFMNative:null;
+const shareSupported=!!nativeBridge||(typeof navigator!=='undefined'&&typeof navigator.share==='function'&&typeof navigator.canShare==='function');
 const appBase=typeof location!=='undefined'?(location.pathname||'/').replace(/\/?$/,'/'):'/';
 const appUrl=url=>appBase+url.replace(/^\//,'');
 const shareParam=typeof location!=='undefined'?new URLSearchParams(location.search||'').get('share'):null;
-let sharedId=shareParam,sharedFiles=[],sharingFile=null,shareAbort=null;
+let sharedId=shareParam,sharedFiles=[],sharingFile=null,shareAbort=null,nativeTransferId=null,nativeImporting=false;
+let nativeSequence=0,nativeReady=false,nativeQueueDirty=false;
+const nativePending=new Map();
+function nativeCall(op,args={},progress=null,onId=null){
+  const id=Date.now().toString(36)+'-'+Math.random().toString(36).slice(2)+'-'+(++nativeSequence);
+  return new Promise((resolve,reject)=>{
+    nativePending.set(id,{resolve,reject,progress});
+    try{if(onId)onId(id);nativeBridge.postMessage(JSON.stringify({id,op,...args}))}catch(e){nativePending.delete(id);reject(e)}
+  });
+}
+if(nativeBridge)nativeBridge.onmessage=e=>{
+  let x;try{x=JSON.parse(e.data)}catch(e){return}
+  if(x.event==='incoming'){nativeImporting=!!x.importing;nativeQueueDirty=true;if(nativeReady&&!uploading)refreshNativeQueue();return}
+  if(x.event==='error'){feedback(x.message,true);return}
+  const pending=nativePending.get(x.id);if(!pending)return;
+  if(x.progress){pending.progress?.(x.done,x.total);return}
+  nativePending.delete(x.id);
+  if(x.ok)pending.resolve(x.result);else{const error=Error(x.error||'原生操作失败');error.status=x.status;pending.reject(error)}
+};
+async function refreshNativeQueue(){
+  if(!nativeBridge||uploading)return;
+  nativeQueueDirty=false;
+  try{
+    const files=await nativeCall('list');if(uploading){nativeQueueDirty=true;return}
+    const hadFiles=sharedFiles.length;sharedFiles=files||[];
+    if(!hadFiles&&sharedFiles.length&&lastDirectory&&(mode!=='list'||!directoryReady))await browse(lastDirectory);
+    sharedControls();
+  }catch(e){feedback('读取待上传文件失败：'+errorReason(e),true)}
+}
 function readLastDirectory(){try{return localStorage.getItem('efm.lastDirectory')||null}catch(e){return null}}
 function rememberDirectory(p){if(!p)return;lastDirectory=p;try{localStorage.setItem('efm.lastDirectory',p)}catch(e){}}
 function forgetDirectory(p){if(lastDirectory!==p)return;lastDirectory=null;try{localStorage.removeItem('efm.lastDirectory')}catch(e){}}
 function toast(message,error=false,notice=false){clearTimeout(toastTimer);const el=$('toast');el.className=error?'error':notice?'notice':'';el.textContent=message;toastTimer=setTimeout(()=>{el.textContent=''},error?5000:2500)}
 function feedback(message,error=false){status(message);toast(message,error)}
 let installPrompt=null;
-window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();installPrompt=e;$('install-app').hidden=false});
+window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();if(nativeBridge)return;installPrompt=e;$('install-app').hidden=false});
 window.addEventListener('appinstalled',()=>{installPrompt=null;$('install-app').hidden=true});
 $('install-app').onclick=async()=>{if(!installPrompt)return;const p=installPrompt;installPrompt=null;$('install-app').hidden=true;try{await p.prompt();await p.userChoice}catch(e){feedback('安装失败，请使用浏览器菜单安装',true)}};
 const parent=p=>p.split('/').slice(0,-1).join('/');
@@ -130,7 +159,7 @@ function toggleFavorite(x,b){if(b)b.disabled=true;toast('正在更新收藏…',
 function showFavorites(scroll=0,waitForSync=!favoritesReady,record=true){startNavigation('favorites','',record);++seq;mode='favorites';busy=false;beginView(scroll);controls();renderFavorites();if(!waitForSync)finishView()}
 function renderFavorites(){const key=$('sort').value,dir=order==='asc'?1:-1;const cmp=(a,b)=>String(a||'').localeCompare(String(b||''),'zh-CN',{numeric:true,sensitivity:'base'});const items=[...favorites].sort((a,b)=>dir*(key==='modified'?(a.modified||0)-(b.modified||0):cmp(a[key],b[key]))||cmp(a.name,b.name)||cmp(a.path,b.path));render(items);status(items.length?items.length+' 项收藏':'暂无收藏，点击文件或文件夹旁的 ☆ 添加')}
 async function copyPath(x){const value=x.absolute_path||x.path;try{if(!navigator.clipboard?.writeText)throw Error('Clipboard unavailable');await navigator.clipboard.writeText(value);feedback('已复制路径');return}catch(e){}const field=document.createElement('textarea');field.value=value;field.readOnly=true;field.style.cssText='position:fixed;left:0;top:0;opacity:0';document.body.append(field);let copied=false;try{field.focus();field.select();field.setSelectionRange(0,value.length);copied=document.execCommand('copy')}catch(e){}finally{field.remove()}if(copied)feedback('已复制路径');else{feedback('自动复制失败，请手动复制路径',true);window.prompt('复制完整路径：',value)}}
-function download(x){toast('已请求下载：'+x.name,false,true);status('已请求下载：'+x.name);location.href=appUrl('/api/download?path='+encodeURIComponent(x.path))}
+function download(x){const url='/api/download?path='+encodeURIComponent(x.path);if(nativeBridge)return nativeTransfer('download',x.name,url,x.size);toast('已请求下载：'+x.name,false,true);status('已请求下载：'+x.name);location.href=appUrl(url)}
 let multiMode=false,selectedItems=new Map(),suppressLongPressClick=false;
 const canPack=x=>!!x.path&&(!full||x.path.includes('/'));
 const selectionKey=x=>x.path;
@@ -158,7 +187,7 @@ function suggestedName(name){const dot=name.lastIndexOf('.'),ext=dot>0?name.slic
 function askRename(name){return new Promise(resolve=>{const d=$('rename'),field=$('rename-name');$('rename-reason').textContent='目标目录中已有同名文件或文件夹：'+name+'。是否重命名后重新上传？';field.value=suggestedName(name);d.returnValue='cancel';d.addEventListener('close',()=>resolve(d.returnValue==='retry'?field.value:null),{once:true});d.showModal();field.focus();const dot=field.value.lastIndexOf('.');field.setSelectionRange(0,dot>0?dot:field.value.length)})}
 let archiveTarget=null,archiveStarting=false,archivePolling=false;const knownArchiveStates=new Map();
 function archivePost(action,payload){return api('/api/archive/'+action,{method:'POST',headers:{'Content-Type':'application/json','X-EFM-Request':'1'},body:JSON.stringify(payload)})}
-function archiveDownload(j){location.href=appUrl('/api/archive/download?id='+encodeURIComponent(j.id))}
+function archiveDownload(j){const url='/api/archive/download?id='+encodeURIComponent(j.id);if(nativeBridge)return nativeTransfer('download',j.name,url,j.size);location.href=appUrl(url)}
 function openArchive(x){archiveTarget=x;$('archive-name').textContent=x.absolute_path||x.path;$('archive-git').checked=false;$('archive-dialog').showModal()}
 async function startArchive(items,gitOnly=false){if(archiveStarting||!items.length)return false;archiveStarting=true;updateSelectionControls();try{await archivePost('start',{paths:items.map(x=>x.path),git_only:gitOnly});feedback('已提交后台打包任务');pollArchives();return true}catch(e){feedback('打包失败：'+errorReason(e),true);return false}finally{archiveStarting=false;updateSelectionControls()}}
 async function transferItems(items,intent,fromSelection=false){if(!items.length)return;if(items.length===1&&!items[0].directory){const x=items[0];if(fromSelection)toggleMulti(false);if(intent==='share')prepareShare(x.name,'/api/download?path='+encodeURIComponent(x.path),x.size);else download(x);return}if(await startArchive(items)&&fromSelection)toggleMulti(false)}
@@ -185,7 +214,7 @@ function renderArchives(jobs){
 async function pollArchives(){if(archivePolling)return;archivePolling=true;try{const x=await api('/api/archives');if(Array.isArray(x.jobs))renderArchives(x.jobs)}catch(e){}finally{archivePolling=false}}
 setInterval(()=>{if(!document.hidden)pollArchives()},1000);
 window.addEventListener('focus',pollArchives);document.addEventListener('visibilitychange',()=>{if(!document.hidden)pollArchives()});pollArchives();
-$('upload').onclick=()=>$('file').click();
+$('upload').onclick=()=>nativeBridge?nativeCall('pick').catch(e=>feedback(errorReason(e),true)):$('file').click();
 $('file').onchange=()=>uploadFiles(Array.from($('file').files),path);
 async function uploadFiles(files,target,onUploaded){
   if(!files.length||uploading)return;
@@ -198,7 +227,9 @@ async function uploadFiles(files,target,onUploaded){
         const progress='正在上传'+(batch?' '+uploadProgress:'')+'：'+name;
         status(progress);toast(progress,false,true);
         try{
-          await api('/api/upload?parent='+encodeURIComponent(target)+'&name='+encodeURIComponent(name),{method:'POST',headers:{'X-EFM-Request':'1'},body:f});
+          const url='/api/upload?parent='+encodeURIComponent(target)+'&name='+encodeURIComponent(name);
+          if(nativeBridge&&f.nativeId)await nativeCall('upload',{fileId:f.nativeId,url:appUrl(url)},(done,total)=>{const msg=progress+' · '+archiveBytes(done)+(total>=0?' / '+archiveBytes(total):'');status(msg);toast(msg,false,true)});
+          else await api(url,{method:'POST',headers:{'X-EFM-Request':'1'},body:f});
           succeeded++;lastName=name;uploaded=true;break;
         }catch(e){
           const reason=errorReason(e);status('上传失败：'+name+'：'+reason);
@@ -225,8 +256,8 @@ async function uploadFiles(files,target,onUploaded){
 
 // Incoming files stay on the receiving device until the user confirms a directory.
 function sharedControls(){
-  $('shared-panel').hidden=!sharedFiles.length;
-  $('shared-title').textContent='收到 '+sharedFiles.length+' 个文件';
+  $('shared-panel').hidden=!sharedFiles.length&&!nativeImporting;
+  $('shared-title').textContent=nativeImporting?'正在接收文件…（已就绪 '+sharedFiles.length+' 个）':'收到 '+sharedFiles.length+' 个文件';
   $('shared-files').textContent=sharedFiles.map(f=>f.name).join('、');
   const ready=mode==='list'&&directoryReady&&!busy&&(!full||!!path);
   $('shared-destination').textContent=ready?'保存至：/'+path:'请打开目标目录（可使用搜索、收藏或桌面）';
@@ -236,19 +267,40 @@ function sharedControls(){
 }
 $('shared-last').onclick=()=>lastDirectory&&browse(lastDirectory);
 async function clearShared(){
-  if(sharedId&&sharedId!=='error')await removeShared(sharedId);
+  if(nativeBridge){for(const f of sharedFiles)await nativeCall('remove',{fileId:f.nativeId})}
+  else if(sharedId&&sharedId!=='error')await removeShared(sharedId);
   sharedId=null;sharedFiles=[];history.replaceState(history.state,'',appBase);sharedControls();
 }
 $('shared-discard').onclick=async()=>{if(uploading)return;try{await clearShared();toast('已取消接收')}catch(e){feedback('清理分享失败，请重试',true)}};
 $('shared-upload').onclick=async()=>{
   if(uploading||!directoryReady||mode!=='list'||busy||(full&&!path))return;
   try{await uploadFiles([...sharedFiles],path,async f=>{
+    if(nativeBridge)await nativeCall('remove',{fileId:f.nativeId});
     sharedFiles=sharedFiles.filter(x=>x!==f);
-    await saveShared(sharedId,sharedFiles);sharedControls();
+    if(!nativeBridge)await saveShared(sharedId,sharedFiles);sharedControls();
   });if(!sharedFiles.length)await clearShared()}catch(e){feedback('更新分享记录失败：'+errorReason(e),true)}
+  finally{if(nativeBridge&&nativeQueueDirty)await refreshNativeQueue()}
 };
+async function nativeTransfer(op,name,url,size){
+  if(nativeTransferId){toast('已有文件传输正在进行',false,true);return}
+  const label=op==='download'?'下载文件':op==='open'?'打开文件':'分享文件';
+  $('share-title').textContent=label;$('share-name').textContent=name;$('share-status').textContent='正在准备文件…';
+  const bar=$('share-progress');bar.hidden=false;bar.removeAttribute?.('value');$('share-send').hidden=true;$('share-close').textContent='取消';
+  if(!$('share-dialog').open)$('share-dialog').showModal();
+  let task;
+  try{
+    await nativeCall(op,{name,url:appUrl(url)},(done,total)=>{
+      if(nativeTransferId!==task)return;
+      if(total>0){bar.max=total;bar.value=done}
+      $('share-status').textContent=archiveBytes(done)+(total>=0?' / '+archiveBytes(total):'');
+    },id=>{task=id;nativeTransferId=id});
+    if(nativeTransferId===task){nativeTransferId=null;closeShare();feedback(op==='download'?'已下载至 Download/EverythingFileManager':'已交给系统'+(op==='open'?'打开':'分享'))}
+  }catch(e){if(nativeTransferId===task){nativeTransferId=null;$('share-status').textContent=label+'失败：'+errorReason(e);$('share-close').textContent='关闭'}}
+  finally{if(!nativeTransferId)bar.hidden=true}
+}
 async function prepareShare(name,url,size){
   if(!shareSupported)return;
+  if(nativeBridge)return nativeTransfer('share',name,url,size);
   if(shareAbort)shareAbort.abort();
   const controller=new AbortController();shareAbort=controller;sharingFile=null;
   $('share-name').textContent=name;$('share-status').textContent='正在准备文件…';$('share-progress').hidden=false;$('share-send').disabled=true;
@@ -267,18 +319,20 @@ async function sendShare(){
   $('share-send').disabled=true;
   try{await navigator.share({files:[sharingFile]});closeShare();toast('已交给系统分享')}catch(e){if(e.name!=='AbortError')$('share-status').textContent='分享未完成：'+errorReason(e);$('share-send').disabled=!sharingFile}
 }
-function closeShare(){if(shareAbort)shareAbort.abort();shareAbort=null;sharingFile=null;$('share-send').disabled=true;if($('share-dialog').open)$('share-dialog').close()}
+function closeShare(){if(nativeTransferId){nativeCall('cancel',{task:nativeTransferId}).catch(()=>{});nativeTransferId=null}if(shareAbort)shareAbort.abort();shareAbort=null;sharingFile=null;$('share-send').disabled=true;if($('share-dialog').open)$('share-dialog').close()}
 $('share-send').onclick=sendShare;$('share-close').onclick=closeShare;$('share-dialog').addEventListener('cancel',closeShare);
-if(typeof navigator!=='undefined'&&navigator.serviceWorker)navigator.serviceWorker.register(appUrl('/sw.js'),{scope:appBase}).catch(()=>feedback('系统接收分享注册失败',true));
+if(!nativeBridge&&typeof navigator!=='undefined'&&navigator.serviceWorker)navigator.serviceWorker.register(appUrl('/sw.js'),{scope:appBase}).catch(()=>feedback('系统接收分享注册失败',true));
 async function startView(){
-  if(sharedId){
+  if(nativeBridge){
+    try{const hello=await nativeCall('hello');sharedFiles=hello.files||[];nativeImporting=!!hello.importing}catch(e){feedback('连接原生接口失败：'+errorReason(e),true)}
+  }else if(sharedId){
     if(sharedId==='error'){feedback('接收文件失败，请重新分享',true);history.replaceState(history.state,'',appBase);sharedId=null}
     else{try{sharedFiles=await loadShared(sharedId)||[];if(!sharedFiles.length)await clearShared()}catch(e){feedback('读取分享文件失败，请重新分享',true)}}
   }
-  if(!shareParam&&savedView)await restoreView(savedView,true);
+  if(!shareParam&&!sharedFiles.length&&!nativeImporting&&savedView)await restoreView(savedView,true);
   else if(lastDirectory){const ok=await browse(lastDirectory,0,false);if(!ok)showFavorites(0,!favoritesReady,false)}
   else showFavorites(0,!favoritesReady,false);
-  sharedControls();
+  sharedControls();nativeReady=true;if(nativeBridge&&nativeQueueDirty)await refreshNativeQueue();
 }
 saveNavMax();
 startView();
