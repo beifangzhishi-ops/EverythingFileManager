@@ -1,6 +1,6 @@
 # EverythingFileManager
 
-面向手机浏览器的 Windows 文件管理器，利用 [Everything](https://www.voidtools.com/) 索引快速搜索文件，通过 Tailscale 内网访问。Python 后端，无需前端构建；基础功能使用标准库。
+面向手机浏览器及 Android App 的 Windows 文件管理器，利用 [Everything](https://www.voidtools.com/) 索引快速搜索文件，通过 Tailscale 内网访问。Python 后端，无需前端构建；基础功能使用标准库。
 
 ## 功能
 
@@ -22,6 +22,24 @@
 - 不支持删除、移动、覆盖以及独立多节点索引联邦搜索。上传上限 20 GiB。
 
 ## 安装与运行
+
+### Android App
+
+Android 10+ 可安装 `android/app/build/outputs/apk/debug/app-debug.apk`，首次打开填写现有 Tailscale HTTPS 页面地址（含 `/efm/`）。服务器地址可在 App 中修改；刷新直接加载服务端最新网页。
+
+原生 WebView 壳不内置前端。支持从其他 App 分享一个或多个文件、选择本机文件、确认目标目录后上传、直接分享任意文件类型、调用其他 App 打开文件、下载至 `Download/EverythingFileManager`。收发通过磁盘流式传输，待上传文件保存在 App 私有目录，成功上传后移除；分享缓存保留一天。文件下载、打开和分享显示进度并可取消。
+
+原生接口仅开放给所配置的 HTTPS 页面主框架，文件传输限定到该服务的上传、下载和打包下载 API。网页/PWA 仍可独立使用。
+
+Windows 构建使用与 CodexMobileUI 共用的 JDK 17、Android SDK（API 36）及 Gradle 9.4.1：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File android/build-apk.ps1 -Offline
+```
+
+首次依赖未缓存时去掉 `-Offline`。保留同一构建用户的 `~/.android/debug.keystore` 以便覆盖安装。只有 Android 原生源码、依赖或版本变更时才需重新构建；网页和 Python 服务更新无需重新安装 APK。
+
+### Windows 服务
 
 需要 Windows、Python 3.10+、Everything 1.4 和其命令行工具 [ES](https://www.voidtools.com/downloads/)。确保 Everything 已运行、索引可用，且 es.exe 在 PATH 中。
 

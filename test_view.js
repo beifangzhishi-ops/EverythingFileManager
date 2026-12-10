@@ -9,7 +9,7 @@ function boot(session = new Map(), local = new Map(), options = {}) {
   let timerId=0;
   function node() {
     return {value: '', children: [], setAttribute() {}, append(...children) {this.children.push(...children)},
-      replaceChildren() {this.children = []}, querySelector() {return this},
+      replaceChildren() {this.children = []}, querySelector() {return this}, focus() {}, setSelectionRange() {},
       addEventListener(name, fn) {this[name==='close'?'onclose':name] = fn}, showModal() {this.open=true}, close() {this.open=false;this.onclose?.()}};
   }
   function element(id) {
@@ -30,6 +30,7 @@ function boot(session = new Map(), local = new Map(), options = {}) {
   const window = {scrollY: 0, history,
     addEventListener(name, fn) {events[name] = fn},
     scrollTo(x, y) {this.scrollY = Math.min(y, element('list').children.length * 30)}};
+  if(options.native)window.EFMNative=options.native;
   const context = vm.createContext({
     window, URLSearchParams, AbortController, File, Blob, navigator:options.navigator, location: {href:'',pathname:options.prefix||'/',search:options.search||''}, document: {getElementById: element, createElement: node, addEventListener() {}},
     loadShared:async id=>options.shared?.get(id),saveShared:async(id,files)=>options.shared?.set(id,files),removeShared:async id=>options.shared?.delete(id),
@@ -201,6 +202,33 @@ function boot(session = new Map(), local = new Map(), options = {}) {
   assert.equal(sent.files[0].name,'a.txt');
   assert.equal(await sent.files[0].text(),'abc');
   assert.equal(outgoing.element('share-dialog').open,false);
+  const queue=[{nativeId:'file-1',name:'video.avi',size:3},{nativeId:'file-2',name:'table.xlsx',size:4}],nativeRequests=[];
+  let renamed=false;
+  const bridge={postMessage(raw){
+    const req=JSON.parse(raw);nativeRequests.push(req);
+    const reply=x=>queueMicrotask(()=>this.onmessage({data:JSON.stringify({id:req.id,...x})}));
+    if(req.op==='hello')reply({ok:true,result:{version:1,files:queue.slice(),importing:false}});
+    else if(req.op==='list')reply({ok:true,result:queue.slice()});
+    else if(req.op==='upload'&&!renamed){renamed=true;reply({ok:false,error:'Already exists; no overwrite',status:409})}
+    else if(req.op==='remove'){queue.splice(queue.findIndex(f=>f.nativeId===req.fileId),1);reply({ok:true,result:true})}
+    else {reply({progress:true,done:3,total:3});reply({ok:true,result:true})}
+  }};
+  const native=boot(new Map(),new Map([['efm.lastDirectory','C/Docs']]),{native:bridge,prefix:'/efm/'});
+  await flush();assert.equal(native.view().path,'C/Docs');
+  assert.equal(native.element('shared-panel').hidden,false);
+  const uploadingNative=native.element('shared-upload').onclick();
+  await flush();assert.equal(native.element('rename').open,true);
+  native.element('rename-name').value='video2.avi';
+  native.element('rename').returnValue='retry';
+  native.element('rename').close();
+  await uploadingNative;
+  assert.equal(queue.length,0);
+  assert.ok(nativeRequests.some(x=>x.op==='upload'&&x.url.includes('video2.avi')));
+  await native.run("prepareShare('a.avi','/api/download?path=C/a.avi',3)");
+  assert.ok(nativeRequests.some(x=>x.op==='share'&&x.name==='a.avi'&&x.url.startsWith('/efm/')));
+  await native.run("download({name:'a.xlsx',path:'C/a.xlsx',size:3})");
+  assert.ok(nativeRequests.some(x=>x.op==='download'&&x.name==='a.xlsx'));
+  assert.equal(native.element('share-dialog').open,false);
   const nav = boot();
   await flush();
   assert.equal(nav.element('back').disabled,true);
