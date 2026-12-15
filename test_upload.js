@@ -26,12 +26,15 @@ async function scenario(responses, files = [{name: 'photo.jpg'}]) {
     navigator: {clipboard: {writeText: async value => { context.copied = value; }}},
     setInterval() {}, setTimeout(fn, ms) { timers.set(++nextTimer, {fn, ms}); return nextTimer; },
     clearTimeout(id) { timers.delete(id); },
+    AbortController,
     fetch: async (url, opts) => {
       let status = 200, body = {items: []};
       if (url.startsWith('/api/list?')) lists.push(url);
       if (url.startsWith('/api/upload?')) {
         requests.push({url, body: opts.body});
-        [status, body] = responses.shift();
+        const response = responses.shift();
+        if(typeof response === 'function') await response(opts.signal);
+        else [status, body] = response;
       }
       return {ok: status < 400, status, json: async () => body};
     }
@@ -110,6 +113,14 @@ async function scenario(responses, files = [{name: 'photo.jpg'}]) {
   assert.equal(batch.element('upload').disabled, false);
   assert.equal(batch.element('file').value, '');
 
+  const interrupted = await scenario([[201, {}], signal => new Promise((resolve,reject) => signal.addEventListener('abort',()=>reject(new Error('aborted'))))], files.slice(0,3));
+  assert.equal(interrupted.element('upload-panel').hidden,false);
+  interrupted.element('upload-cancel').onclick();
+  await interrupted.pending;
+  assert.equal(interrupted.requests.length,2);
+  assert.equal(interrupted.element('upload-panel').hidden,true);
+  assert.equal(interrupted.element('toast').textContent,'已取消上传：成功 1，失败 0，跳过 0，未完成 2');
+  assert.equal(interrupted.lists.length,2);
   const navigated = await scenario([conflict, [201, {}]], files.slice(0, 2));
   await vm.runInContext("browse('C/Other')", navigated.context);
   navigated.element('rename').finish('cancel');

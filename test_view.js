@@ -250,6 +250,26 @@ function boot(session = new Map(), local = new Map(), options = {}) {
   await native.run("download({name:'a.xlsx',path:'C/a.xlsx',size:3})");
   assert.ok(nativeRequests.some(x=>x.op==='download'&&x.name==='a.xlsx'));
   assert.equal(native.element('share-dialog').open,false);
+  queue.push({nativeId:'cancel-1',name:'large.bin',size:100},{nativeId:'cancel-2',name:'next.bin',size:10});
+  let activeUpload;
+  bridge.postMessage=function(raw){
+    const req=JSON.parse(raw);nativeRequests.push(req);
+    const reply=(id,x)=>queueMicrotask(()=>this.onmessage({data:JSON.stringify({id,...x})}));
+    if(req.op==='upload'){activeUpload=req.id;reply(req.id,{progress:true,done:5,total:100})}
+    else if(req.op==='cancel'){assert.equal(req.task,activeUpload);reply(req.id,{ok:true,result:true});reply(activeUpload,{ok:false,error:'cancelled'})}
+    else if(req.op==='list')reply(req.id,{ok:true,result:queue.slice()});
+    else throw Error('unexpected '+req.op);
+  };
+  await native.run('refreshNativeQueue()');
+  const beforeCancel=nativeRequests.length;
+  const cancelledNative=native.element('shared-desktop').onclick();
+  await flush();
+  assert.equal(native.element('upload-bar').value,5);
+  native.element('upload-cancel').onclick();
+  await cancelledNative;
+  assert.deepEqual(nativeRequests.slice(beforeCancel).map(x=>x.op),['upload','cancel']);
+  assert.equal(queue.length,2);
+  assert.equal(native.element('upload-panel').hidden,true);
   const nav = boot();
   await flush();
   assert.equal(nav.element('back').disabled,true);
