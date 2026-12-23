@@ -21,7 +21,7 @@ button{touch-action:manipulation;-webkit-tap-highlight-color:transparent;transit
 <div class="tools"><button id="back" aria-label="后退" title="后退">←</button><button id="forward" aria-label="前进" title="前进">→</button><button id="home">根目录</button><button id="desktop" hidden>桌面</button><button id="favorites" aria-pressed="false">收藏</button><button id="up">上一级</button><button id="mkdir">新建文件夹</button><button id="create">新建文件</button><button id="upload">上传</button><input id="file" type="file" multiple></div>
 <div class="sorting"><button id="selection-toggle">多选</button><label for="sort">排序</label><select id="sort"><option value="name">名称</option><option value="modified">修改日期</option><option value="type">类型</option></select><button id="order" aria-label="切换排序方向">↑ 升序</button></div>
 <section id="shared-panel" hidden><strong id="shared-title"></strong><div id="shared-files"></div><div id="shared-destination"></div><div class="tools"><button id="shared-desktop" class="primary">上传到桌面</button><button id="shared-upload">选择上传目录</button><button id="shared-discard">取消上传</button></div></section>
-<section id="upload-panel" hidden style="margin:6px 0;padding:8px;border:1px solid #94a3b855;border-radius:7px;font-size:13px"><div class="tools"><span id="upload-message" role="status" style="flex:1;min-width:0;overflow-wrap:anywhere"></span><button id="upload-cancel">取消上传</button></div><progress id="upload-bar" style="width:100%;height:9px"></progress></section>
+<section id="upload-panel" hidden style="margin:6px 0;padding:8px;border:1px solid #94a3b855;border-radius:7px;font-size:13px"><div class="tools"><span id="upload-message" role="status" style="white-space:pre-line;flex:1;min-width:0;overflow-wrap:anywhere"></span><button id="upload-cancel">取消上传</button></div><progress id="upload-bar" style="width:100%;height:9px"></progress></section>
 <div id="archive-panel" hidden><strong>打包任务</strong><div id="archive-jobs"></div></div>
 <div id="status" role="status"></div><div id="list"></div>
 <div id="selection-bar" hidden><button id="selection-count">已选 0 项</button><button id="selection-all">全选本页</button><button id="selection-download">下载</button><button id="selection-share">分享</button><button id="selection-exit">退出</button></div>
@@ -221,41 +221,79 @@ let uploadTask=null;
 function cancelUpload(){
   const task=uploadTask;if(!task||task.cancelled||task.finishing)return;
   task.cancelled=true;$('upload-cancel').disabled=true;$('upload-message').textContent='正在取消上传…';
-  task.controller?.abort();
-  if(task.nativeId)nativeCall('cancel',{task:task.nativeId}).catch(e=>{$('upload-message').textContent='取消请求失败：'+errorReason(e)+'，等待当前文件结束'});
+  if($('rename').open)$('rename').close('cancel');
+  for(const item of task.active){
+    item.controller?.abort();
+    if(item.nativeId)nativeCall('cancel',{task:item.nativeId}).catch(e=>{
+      if(uploadTask===task)$('upload-message').textContent='取消请求失败：'+errorReason(e)+'，等待当前文件结束';
+    });
+  }
+
 }
 $('upload-cancel').onclick=cancelUpload;
 async function uploadFiles(files,target,onUploaded){
   if(!files.length||uploading)return;
   const batch=files.length>1,failed=[],skipped=[];let succeeded=0,lastName='';
-  const task={cancelled:false,finishing:false,controller:null,nativeId:null};uploadTask=task;
+  const task={cancelled:false,finishing:false,active:new Set()};uploadTask=task;
   const panel=$('upload-panel'),message=$('upload-message'),bar=$('upload-bar');panel.hidden=false;$('upload-cancel').disabled=false;
   uploading=true;$('rename-cancel').textContent=batch?'跳过此文件':'取消上传';controls();
-  try{
-    for(const [i,f] of files.entries()){
-      if(task.cancelled)break;
-      let name=f.name,uploaded=false;uploadProgress=batch?(i+1)+'/'+files.length:'';controls();
+  let next=0,renameQueue=Promise.resolve(),updates=Promise.resolve(),updateError;
+  function render(){
+    if(task.cancelled)return;
+    const count=succeeded+failed.length+skipped.length;
+    const lines=Array.from(task.active,item=>item.name+item.detail);
+    if(batch){
+      uploadProgress=count+'/'+files.length;
+      $('upload').textContent='上传中 '+uploadProgress;
+      bar.max=files.length;bar.value=count;
+      message.textContent=['已处理 '+uploadProgress,...lines].join('\n');
+    }else message.textContent='正在上传：'+lines.join('');
+  }
+  async function worker(){
+    while(!task.cancelled&&next<files.length){
+      const f=files[next++],item={name:f.name,detail:''};
+      task.active.add(item);
       while(!task.cancelled){
-        const progress='正在上传'+(batch?' '+uploadProgress:'')+'：'+name;
-        message.textContent=progress;bar.removeAttribute?.('value');status(progress);toast(progress,false,true);
+        item.detail='';render();
+        if(!batch)bar.removeAttribute?.('value');
         try{
-          const url='/api/upload?parent='+encodeURIComponent(target)+'&name='+encodeURIComponent(name);
-          if(nativeBridge&&f.nativeId)await nativeCall('upload',{fileId:f.nativeId,url:appUrl(url)},(done,total)=>{if(task.cancelled)return;const msg=progress+' · '+archiveBytes(done)+(total>=0?' / '+archiveBytes(total):'');if(total>0){bar.max=total;bar.value=done}message.textContent=msg;status(msg)},id=>{task.nativeId=id});
-          else{task.controller=new AbortController();await api(url,{method:'POST',headers:{'X-EFM-Request':'1'},body:f,signal:task.controller.signal})}
-          succeeded++;lastName=name;uploaded=true;break;
+          const url='/api/upload?parent='+encodeURIComponent(target)+'&name='+encodeURIComponent(item.name);
+          if(nativeBridge&&f.nativeId)await nativeCall('upload',{fileId:f.nativeId,url:appUrl(url)},(done,total)=>{
+            if(task.cancelled)return;
+            item.detail=' · '+archiveBytes(done)+(total>=0?' / '+archiveBytes(total):'');
+            if(!batch&&total>0){bar.max=total;bar.value=done}
+            render();
+          },id=>{item.nativeId=id});
+          else{
+            item.controller=new AbortController();
+            await api(url,{method:'POST',headers:{'X-EFM-Request':'1'},body:f,signal:item.controller.signal});
+          }
+          succeeded++;lastName=item.name;
+          // Serialize shared queue snapshots in completion order.
+          if(onUploaded)updates=updates.then(()=>onUploaded(f)).catch(e=>{updateError=e});
+          break;
         }catch(e){
           if(task.cancelled)break;
-          const reason=errorReason(e);status('上传失败：'+name+'：'+reason);
           if(e.status===409){
-            const renamed=await askRename(name);
-            if(renamed!==null){name=renamed;continue}
-            skipped.push(name);
-          }else failed.push({name,reason});
+            item.nativeId=item.controller=null;
+            item.detail=' · 等待重命名';render();
+            const prompt=renameQueue.then(()=>task.cancelled?null:askRename(item.name));
+            renameQueue=prompt.then(()=>{});
+            const renamed=await prompt;
+            if(task.cancelled)break;
+            if(renamed!==null){item.name=renamed;continue}
+            skipped.push(item.name);
+          }else failed.push({name:item.name,reason:errorReason(e)});
           break;
-        }finally{task.controller=null;task.nativeId=null}
+        }finally{item.controller=item.nativeId=null}
       }
-      if(uploaded&&onUploaded)await onUploaded(f);
+      task.active.delete(item);render();
     }
+  }
+  try{
+    await Promise.all(Array.from({length:Math.min(3,files.length)},worker));
+    await updates;
+    if(updateError)throw updateError;
     task.finishing=true;$('upload-cancel').disabled=true;
     if(succeeded&&mode==='list'&&path===target)await browse(target,viewScroll);
     if(task.cancelled){

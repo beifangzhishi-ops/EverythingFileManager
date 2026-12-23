@@ -28,7 +28,7 @@ public class MainActivity extends Activity {
     private static final String BRIDGE = "EFMNative";
     private static final int PICK = 17;
     private final ExecutorService imports = Executors.newSingleThreadExecutor();
-    private final ExecutorService transfers = Executors.newFixedThreadPool(2);
+    private final ExecutorService transfers = Executors.newFixedThreadPool(3);
     private final Map<String, AtomicBoolean> running = new ConcurrentHashMap<>();
     private WebView web;
     private Uri base;

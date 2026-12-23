@@ -89,22 +89,22 @@ async function scenario(responses, files = [{name: 'photo.jpg'}]) {
   assert.equal(failure.element('rename').open, undefined);
 
   const files = ['a.txt', 'b.txt', 'c.txt', 'd.txt', 'e.txt'].map(name => ({name}));
-  const batch = await scenario([[201, {}], conflict, conflict, [201, {}], conflict, [403, {error: 'Permission denied'}], [201, {}]], files);
+  const batch = await scenario([[201, {}], conflict, conflict, [403, {error: 'Permission denied'}], [201, {}], conflict, [201, {}]], files);
   assert.equal(batch.element('rename').open, true);
   assert.equal(batch.element('rename-cancel').textContent, '跳过此文件');
-  assert.equal(batch.element('upload').textContent, '上传中 2/5');
+  assert.equal(batch.element('upload').textContent, '上传中 3/5');
   assert.equal(batch.element('upload').disabled, true);
   assert.equal(batch.lists.length, 1);
   batch.element('rename').finish('retry');
   await flush();
-  assert.equal(batch.element('rename-name').value, 'b (2).txt');
-  batch.element('rename').finish('retry');
-  await flush();
   assert.equal(batch.element('rename-name').value, 'c (1).txt');
   batch.element('rename').finish('cancel');
+  await flush();
+  assert.equal(batch.element('rename-name').value, 'b (2).txt');
+  batch.element('rename').finish('retry');
   await batch.pending;
-  assert.deepEqual(batch.requests.map(x => new URL(x.url, 'http://localhost').searchParams.get('name')), ['a.txt', 'b.txt', 'b (1).txt', 'b (2).txt', 'c.txt', 'd.txt', 'e.txt']);
-  assert.deepEqual(batch.requests.map(x => x.body), [files[0], files[1], files[1], files[1], files[2], files[3], files[4]]);
+  assert.deepEqual(batch.requests.map(x => new URL(x.url, 'http://localhost').searchParams.get('name')), ['a.txt', 'b.txt', 'c.txt', 'd.txt', 'e.txt', 'b (1).txt', 'b (2).txt']);
+  assert.deepEqual(batch.requests.map(x => x.body), [files[0], files[1], files[2], files[3], files[4], files[1], files[1]]);
   assert.ok(batch.requests.every(x => new URL(x.url, 'http://localhost').searchParams.get('parent') === 'C/Downloads'));
   assert.equal(batch.lists.length, 2);
   assert.equal(batch.element('toast').textContent, '上传完成：成功 3，失败 1，跳过 1');
@@ -113,13 +113,24 @@ async function scenario(responses, files = [{name: 'photo.jpg'}]) {
   assert.equal(batch.element('upload').disabled, false);
   assert.equal(batch.element('file').value, '');
 
-  const interrupted = await scenario([[201, {}], signal => new Promise((resolve,reject) => signal.addEventListener('abort',()=>reject(new Error('aborted'))))], files.slice(0,3));
+  const releases=[],aborted=[];
+  const hold=signal=>new Promise((resolve,reject)=>{
+    releases.push(resolve);
+    signal.addEventListener('abort',()=>{aborted.push(signal);reject(new Error('aborted'))});
+  });
+  const interrupted=await scenario(files.map(()=>hold),files);
+  assert.equal(interrupted.requests.length,3);
+  releases[1]();
+  await flush();
+  assert.equal(interrupted.requests.length,4);
+  assert.equal(interrupted.element('upload-message').textContent,'已处理 1/5\na.txt\nc.txt\nd.txt');
   assert.equal(interrupted.element('upload-panel').hidden,false);
   interrupted.element('upload-cancel').onclick();
   await interrupted.pending;
-  assert.equal(interrupted.requests.length,2);
+  assert.equal(interrupted.requests.length,4);
+  assert.equal(aborted.length,3);
   assert.equal(interrupted.element('upload-panel').hidden,true);
-  assert.equal(interrupted.element('toast').textContent,'已取消上传：成功 1，失败 0，跳过 0，未完成 2');
+  assert.equal(interrupted.element('toast').textContent,'已取消上传：成功 1，失败 0，跳过 0，未完成 4');
   assert.equal(interrupted.lists.length,2);
   const navigated = await scenario([conflict, [201, {}]], files.slice(0, 2));
   await vm.runInContext("browse('C/Other')", navigated.context);
